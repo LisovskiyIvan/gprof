@@ -1,6 +1,6 @@
 {
-  "parse_time_ms": 432.364057,
-  "analyze_time_ms": 13.444864,
+  "parse_time_ms": 115.241742,
+  "analyze_time_ms": 7.12448,
   "summary": {
     "total_commands": 120000,
     "draw_calls": 7741,
@@ -18479,6 +18479,8 @@
     },
     "uploads": {
       "total_uploads": 44,
+      "tex_image_calls": 42,
+      "tex_sub_image_calls": 2,
       "uploads": [
         {
           "command_index": 23,
@@ -156888,7 +156890,7 @@
           "id": "BABYLON-006",
           "severity": "Low",
           "title": "Dynamic texImage2D Texture Allocation Detected",
-          "impact": "[Observed Fact] 44 calls to texImage2D observed during capture.",
+          "impact": "[Observed Fact] 42 calls to texImage2D observed during capture.",
           "description": "texImage2D allocates driver texture storage. For initial scene asset loading, this is expected behavior; if occurring continuously in runtime animation loops, texSubImage2D or uniform arrays should be preferred to avoid GPU reallocation overhead.",
           "code_fix": "// For runtime updates without reallocation, use texSubImage2D:\ngl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, format, type, data);\n// Or pass dynamic scalar/vector parameters via shader uniforms:\nmaterial.setColor4(\"playbackData\", new BABYLON.Color4(v0, v1, v2, v3));"
         },

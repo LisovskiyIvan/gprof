@@ -13,7 +13,7 @@
 
 | Metric | Value | Detail |
 |---|---|---|
-| **Total WebGL Commands** | **120,000** | In single captured frame |
+| **Total WebGL Commands** | **120,000** | In captured command stream |
 | **Draw Calls** | **7741** | 6596 elements, 168 instanced elements, 872 arrays, 105 instanced arrays |
 | **Triangles** | **134,499,630** | Geometry rendered across all passes |
 | **Points / Particles** | **2,215,648** | 105 active GPUParticleSystems |
@@ -21,7 +21,7 @@
 | **Texture Memory (VRAM)** | **874.3 MB** | 42 textures in GPU memory |
 | **Texture Binds** | **15725** | activeTexture / bindTexture calls |
 | **Framebuffers (FBOs)** | **6** | 1037 bindFramebuffer calls |
-| **Dynamic Uploads** | **238** | 44 texImage2D, 194 bufferSubData (190 duplicate) |
+| **Dynamic Uploads** | **238** | 42 texImage2D, 2 texSubImage2D, 194 bufferSubData (190 duplicate) |
 | **Redundant State Calls** | **18351** | Redundant depthMask, blend, depthTest, useProgram |
 | **Index Buffer 32-bit** | **2356** | Draw calls using UNSIGNED_INT >65k verts (vs 4408 16-bit) |
 
@@ -1049,16 +1049,16 @@
 
 | Buffer Size (KB) | Tris/Instance | Calls | Total Tris | Potential Saved Calls | Sample Draws |
 |---|---|---|---|---|---|
-| 192.0 KB | 10,000 | **11** | 110,000 | **-10 calls** | #3606, #3618, #3625, #3628 |
-| 128.0 KB | 8,000 | **11** | 88,000 | **-10 calls** | #1625, #1629, #1630, #1634 |
-| 256.0 KB | 15,000 | **10** | 150,000 | **-9 calls** | #2488, #2490, #2495, #2496 |
-| 256.0 KB | 15,000 | **10** | 150,000 | **-9 calls** | #4124, #4142, #4154, #4161 |
-| 192.0 KB | 10,000 | **10** | 100,000 | **-9 calls** | #4574, #4578, #4579, #4588 |
-| 192.0 KB | 10,000 | **10** | 100,000 | **-9 calls** | #7668, #7673, #7674, #7675 |
-| 192.0 KB | 10,000 | **10** | 100,000 | **-9 calls** | #6886, #6889, #6891, #6897 |
-| 128.0 KB | 8,000 | **10** | 80,000 | **-9 calls** | #5887, #5901, #5902, #5918 |
-| 128.0 KB | 8,000 | **10** | 80,000 | **-9 calls** | #5576, #5590, #5591, #5592 |
-| 128.0 KB | 8,000 | **10** | 80,000 | **-9 calls** | #380, #382, #383, #392 |
+| 192.0 KB | 10,000 | **11** | 110,000 | **10 calls** | #3606, #3618, #3625, #3628 |
+| 128.0 KB | 8,000 | **11** | 88,000 | **10 calls** | #1625, #1629, #1630, #1634 |
+| 256.0 KB | 15,000 | **10** | 150,000 | **9 calls** | #2488, #2490, #2495, #2496 |
+| 256.0 KB | 15,000 | **10** | 150,000 | **9 calls** | #4124, #4142, #4154, #4161 |
+| 192.0 KB | 10,000 | **10** | 100,000 | **9 calls** | #4574, #4578, #4579, #4588 |
+| 192.0 KB | 10,000 | **10** | 100,000 | **9 calls** | #7668, #7673, #7674, #7675 |
+| 192.0 KB | 10,000 | **10** | 100,000 | **9 calls** | #6886, #6889, #6891, #6897 |
+| 128.0 KB | 8,000 | **10** | 80,000 | **9 calls** | #5887, #5901, #5902, #5918 |
+| 128.0 KB | 8,000 | **10** | 80,000 | **9 calls** | #5576, #5590, #5591, #5592 |
+| 128.0 KB | 8,000 | **10** | 80,000 | **9 calls** | #380, #382, #383, #392 |
 
 ## 9. WebGL State Thrashing & Redundancy
 
@@ -3689,7 +3689,7 @@ Identified **11** patterns (🔴 0 Critical, 🟠 0 High, 🟡 6 Medium, ℹ️ 
 | `BABYLON-003` | MEDIUM | Uncompressed Color Textures (KTX2 Compression Candidates) | [Calculated Estimate] Theoretical upper bound: converting uncompressed color textures could reduce VRAM by up to 549.5 MB (~75% uncompressed color memory). |
 | `BABYLON-004` | MEDIUM | Oversized 8K Color / Skybox Textures | [Calculated Estimate] 2 color textures have dimensions >= 8192px. |
 | `BABYLON-005` | MEDIUM | Duplicate Dynamic Buffer Uploads (bufferSubData) | [Observed Fact] 190 bufferSubData calls uploaded identical data to the driver in the same frame. |
-| `BABYLON-006` | LOW | Dynamic texImage2D Texture Allocation Detected | [Observed Fact] 44 calls to texImage2D observed during capture. |
+| `BABYLON-006` | LOW | Dynamic texImage2D Texture Allocation Detected | [Observed Fact] 42 calls to texImage2D observed during capture. |
 | `BABYLON-007` | LOW | 32-Bit Index Buffers (UNSIGNED_INT) | [Observed Fact] 2356 draw calls use 32-bit index buffers (UNSIGNED_INT). |
 | `BABYLON-008` | MEDIUM | Material Sorting: Ping-Pong Shader Switching | [Calculated Estimate] 758 ping-pong switches (A -> B -> A), causing up to 3042 reducible useProgram switches within phases. |
 | `BABYLON-009` | LOW | Opaque Draws Executed After Blend Phase | [Hypothesis / Candidate] 5142 opaque draw calls were submitted after alpha-blended draws in the same pass. |

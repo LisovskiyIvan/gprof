@@ -148,7 +148,9 @@ priv fn textures_rows_text(capture: gprof.model.ParsedCapture) -> str {
             }
             std.text.join(parts, ", ")
         }
-        let pot_badge = if t.is_pot {
+        let pot_badge = if t.width == 0 || t.height == 0 {
+            "<span style='color:#94a3b8;'>—</span>"
+        } else if t.is_pot {
             "<span style='color:#10b981;'>POT</span>"
         } else {
             "<span style='color:#f59e0b;'>NPOT</span>"

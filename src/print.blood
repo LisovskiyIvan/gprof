@@ -167,7 +167,7 @@ pub fn uploads_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
 pub fn instancing_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("# Instancing & Batching Audit\n\n")
-    out.push_str("- Potential Saved Draw Calls: **-${analysis.instancing.total_potential_saved_draws}** calls/frame\n")
+    out.push_str("- Potential Saved Draw Calls: **${analysis.instancing.total_potential_saved_draws}** calls/frame\n")
     out.push_str("- Candidate Groups: **${analysis.instancing.total_candidates_groups}**\n\n")
 
     out.push_str("| Buffer (KB) | Tris/Instance | Calls | Total Tris | Potential Saved | Sample Draws |\n")
@@ -182,7 +182,7 @@ pub fn instancing_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str
         }
         let draws_sample = std.text.join(parts, ", ")
         let kb = std.text.fmt_f64_fixed_ties_even(c.position_buffer_bytes.to_f64() / 1024.0, 1)
-        out.push_str("| $kb KB | ${gprof.report.format_num(c.triangles_per_instance)} | **${c.draw_count}** | ${gprof.report.format_num(c.total_triangles)} | **-${c.potential_saved_draws} calls** | $draws_sample |\n")
+        out.push_str("| $kb KB | ${gprof.report.format_num(c.triangles_per_instance)} | **${c.draw_count}** | ${gprof.report.format_num(c.total_triangles)} | **${c.potential_saved_draws} calls** | $draws_sample |\n")
     }
     finish(out)
 }

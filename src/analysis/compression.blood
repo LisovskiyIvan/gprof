@@ -53,7 +53,8 @@ pub fn analyze_compression(textures: [gprof.model.TextureItem]) -> CompressionAn
     for t in textures {
         let is_float = t.format_name.contains("FLOAT") || t.internal_format_name.contains("FLOAT") || t.internal_format_name.contains("32F") || t.type_name.contains("FLOAT")
 
-        if !t.is_pot {
+        // Textures without captured dimensions (0x0) are unknown, not NPOT.
+        if t.width > 0 && t.height > 0 && !t.is_pot {
             npot_textures.push(NpotTextureItem {
                 id: t.id,
                 width: t.width,
@@ -229,4 +230,23 @@ test "compression: realistic mix with warnings" {
     assert r.warnings[1].contains("Float/VAT textures take 64.0 MB")
     assert r.warnings[1].contains("32.0 MB")
     assert r.warnings[2].contains("1 non-data textures have Non-Power-of-Two")
+}
+
+test "compression: unknown dimensions are not NPOT" {
+    let capture = gprof.model.ParsedCapture.new()
+    let no_dims = test_texture(9, 0, 0, 0)
+    no_dims.is_pot = false
+    no_dims.category = .ColorMaterial
+    no_dims.compression_status = .Unknown
+    capture.textures.push(no_dims)
+    let odd = test_texture(10, 300, 150, 180_000)
+    odd.is_pot = false
+    odd.category = .ColorMaterial
+    odd.compression_status = .Unknown
+    capture.textures.push(odd)
+    let r = analyze_compression(capture.textures)
+    assert r.total_textures == 2
+    assert r.npot_count == 1
+    assert r.npot_textures.len() == 1
+    assert r.npot_textures[0].id == 10u32
 }

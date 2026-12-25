@@ -150,15 +150,25 @@ Requires a Blood toolchain (project developed against v0.0.22). The binary has n
 
 ## Output parity and verification
 
-The Blood implementation is byte-for-byte compatible with the previous Rust implementation: same Markdown reports, same JSON, same HTML, same exit codes, same clap error texts.
+The Blood implementation is byte-for-byte compatible with the previous Rust implementation: same Markdown reports, same JSON, same HTML, same exit codes, same clap error texts, except for the bug fixes listed below.
 
-Reference outputs from the Rust build are kept in `baseline/`, and `fixtures/` plus `.spike/edge/` hold the synthetic and edge-case captures. To check the current binary (24 cases: every subcommand, plain and gzip input, HTML report, `--json` with timing fields ignored):
+Reference outputs are kept in `baseline/`, and `fixtures/` plus `.spike/edge/` hold the synthetic and edge-case captures. To check the current binary (24 cases: every subcommand, plain and gzip input, HTML report, `--json` with timing fields ignored):
 
 ```bash
 python3 tools/baseline_check.py --blood ./gprof-blood
 ```
 
 `tools/parity.py` and `tools/cli_parity.py` compare two binaries directly (`--rust <path> --blood <path>`), for anyone who still has a Rust reference build; the Rust sources were removed from the tree and live only in git history.
+
+### Intentional deviations from the Rust reference
+
+These outputs differ from the original Rust build on purpose; the affected `baseline/` files were regenerated after the fixes (the pre-fix versions are in git history):
+
+- **Instancing sign**: "Potential Saved Draw Calls" was printed as `**-N**`; the stray minus is gone.
+- **`texImage2D` vs `texSubImage2D`**: dynamic texture uploads were all labelled `texImage2D`. Both calls are now counted separately (`tex_image_calls`, `tex_sub_image_calls` in `--json`), the summary names each, and lint rule `BABYLON-006` only fires for real `texImage2D` reallocations.
+- **NPOT false positive**: textures without captured dimensions (`0x0`) were counted as non-power-of-two. They are now treated as unknown, so `BABYLON-011` and the NPOT list stay empty instead of reporting every texture.
+- **Section 8**: the instancing section is always printed, so the report no longer jumps from section 7 to 9 when there are no candidates.
+- **Frame claim**: the summary said "In single captured frame"; a capture can span several frames, so it now says "In captured command stream".
 
 ## Benchmark
 

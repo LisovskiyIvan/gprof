@@ -154,12 +154,12 @@ if (this._isDirty) {
     }
 
     // 6. Dynamic texImage2D Allocations
-    if analysis.uploads.total_uploads > 0 {
+    if analysis.uploads.tex_image_calls > 0 {
         rules.push(LintRule {
             id: "BABYLON-006",
             severity: "LOW",
             title: "Dynamic texImage2D Texture Allocation Detected",
-            impact: "[Observed Fact] ${analysis.uploads.total_uploads} calls to texImage2D observed during capture.",
+            impact: "[Observed Fact] ${analysis.uploads.tex_image_calls} calls to texImage2D observed during capture.",
             description: "texImage2D allocates driver texture storage. For initial scene asset loading, this is expected behavior; if occurring continuously in runtime animation loops, texSubImage2D or uniform arrays should be preferred to avoid GPU reallocation overhead.",
             code_fix: r#"// For runtime updates without reallocation, use texSubImage2D:
 gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, format, type, data);
@@ -457,6 +457,7 @@ if (this._isDirty) {
 test "lint: rule 006 uploads triggers at > 0" {
     let a = empty_analysis()
     a.uploads.total_uploads = 44
+    a.uploads.tex_image_calls = 44
     let r = run_linter(gprof.model.ParsedCapture.new(), a)
     assert r.total_issues == 1
     assert r.low_count == 1 && r.medium_count == 0
@@ -469,6 +470,15 @@ test "lint: rule 006 uploads triggers at > 0" {
 gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, format, type, data);
 // Or pass dynamic scalar/vector parameters via shader uniforms:
 material.setColor4("playbackData", new BABYLON.Color4(v0, v1, v2, v3));"#
+}
+
+test "lint: rule 006 stays silent for texSubImage2D only" {
+    let a = empty_analysis()
+    a.uploads.total_uploads = 20
+    a.uploads.tex_sub_image_calls = 20
+    let r = run_linter(gprof.model.ParsedCapture.new(), a)
+    assert r.total_issues == 0
+    assert r.rules.len() == 0
 }
 
 test "lint: rule 007 32-bit indices triggers at > 0" {
@@ -595,6 +605,7 @@ test "lint: all rules trigger, severity counters and ordering" {
     a.buffers.duplicate_dynamic_uploads = 190
     a.buffers.index_32bit_draws = 2356
     a.uploads.total_uploads = 44
+    a.uploads.tex_image_calls = 44
     a.sorting.ping_pong_switches = 758
     a.sorting.reducible_switches = 3042
     a.sorting.total_opaque_after_blended = 5142

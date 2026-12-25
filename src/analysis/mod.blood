@@ -57,7 +57,7 @@ test "json: ComprehensiveAnalysis field order and empty values" {
     assert s.contains(",\"draws\":{\"total_draws\":0,\"total_triangles\":0,\"total_points\":0,\"heaviest_draws\":[]}")
     assert s.contains(",\"passes\":{\"total_passes\":0,\"passes\":[]}")
     assert s.contains(",\"particles\":{\"systems_count\":0,\"total_particles\":0,\"total_quad_triangles\":0,\"systems\":[],\"warning\":null}")
-    assert s.contains(",\"uploads\":{\"total_uploads\":0,\"uploads\":[],\"warning\":null}")
+    assert s.contains(",\"uploads\":{\"total_uploads\":0,\"tex_image_calls\":0,\"tex_sub_image_calls\":0,\"uploads\":[],\"warning\":null}")
     assert s.contains(",\"fbos\":{\"total_fbos_count\":0,\"total_offscreen_vram_bytes\":0,\"backbuffer_resolution\":null,\"fbos\":[],\"warnings\":[]}")
     assert s.contains(",\"overdraw\":{\"total_screen_pixels\":2073600,\"backbuffer_resolution\":[1920,1080],")
     assert s.ends_with(",\"lint\":{\"total_issues\":0,\"critical_count\":0,\"high_count\":0,\"medium_count\":0,\"low_count\":0,\"rules\":[]}}")

@@ -3,6 +3,8 @@ namespace gprof.analysis.uploads
 @derive(std.Json)
 pub struct UploadsAnalysisResult {
     pub total_uploads: u64 = 0
+    pub tex_image_calls: u64 = 0
+    pub tex_sub_image_calls: u64 = 0
     pub uploads: Vec<gprof.model.DynamicUploadItem> = []
     pub warning: Option<str> = .None
 }
@@ -29,12 +31,15 @@ priv fn copy_upload(u: gprof.model.DynamicUploadItem) -> gprof.model.DynamicUplo
 pub fn analyze_uploads(uploads: [gprof.model.DynamicUploadItem]) -> UploadsAnalysisResult {
     let total_uploads = uploads.len()
     let tex_image_calls: u64 = 0
+    let tex_sub_image_calls: u64 = 0
     let first_st = ""
     let have_st = false
 
     for u in uploads {
         if u.name == "texImage2D" {
             tex_image_calls += 1
+        } else if u.name == "texSubImage2D" {
+            tex_sub_image_calls += 1
         }
         if !have_st && !u.stack_trace.is_empty() {
             first_st = u.stack_trace[0].clone()
@@ -54,6 +59,8 @@ pub fn analyze_uploads(uploads: [gprof.model.DynamicUploadItem]) -> UploadsAnaly
 
     UploadsAnalysisResult {
         total_uploads,
+        tex_image_calls,
+        tex_sub_image_calls,
         uploads: copies,
         warning,
     }
@@ -63,7 +70,29 @@ test "uploads: empty input" {
     let uploads: Vec<gprof.model.DynamicUploadItem> = []
     let r = analyze_uploads(uploads)
     assert r.total_uploads == 0
+    assert r.tex_image_calls == 0
+    assert r.tex_sub_image_calls == 0
     assert r.uploads.len() == 0
+    assert r.warning is .None
+}
+
+test "uploads: texSubImage2D only does not warn" {
+    let uploads: Vec<gprof.model.DynamicUploadItem> = [
+        gprof.model.DynamicUploadItem {
+            command_index: 1,
+            name: "texSubImage2D",
+            stack_trace: ["foo()"],
+        },
+        gprof.model.DynamicUploadItem {
+            command_index: 2,
+            name: "texSubImage2D",
+            stack_trace: ["bar()"],
+        },
+    ]
+    let r = analyze_uploads(uploads)
+    assert r.total_uploads == 2
+    assert r.tex_image_calls == 0
+    assert r.tex_sub_image_calls == 2
     assert r.warning is .None
 }
 
@@ -110,6 +139,8 @@ test "uploads: realistic multiple uploads" {
     ]
     let r = analyze_uploads(uploads)
     assert r.total_uploads == 3
+    assert r.tex_image_calls == 2
+    assert r.tex_sub_image_calls == 1
     assert r.uploads.len() == 3
     assert r.uploads[0].stack_trace.len() == 2
     assert r.uploads[1].stack_trace[1] == "bar()"

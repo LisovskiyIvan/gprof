@@ -207,8 +207,8 @@ priv fn particles_section_text(analysis: gprof.analysis.ComprehensiveAnalysis) -
 priv fn instancing_section_text(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
     let out = std.bytes.Bytes.new()
     // Instancing Candidates
+    out.push_str("## 8. Instancing & Batching Candidates\n\n")
     if analysis.instancing.total_potential_saved_draws > 0 {
-        out.push_str("## 8. Instancing & Batching Candidates\n\n")
         out.push_str("| Buffer Size (KB) | Tris/Instance | Calls | Total Tris | Potential Saved Calls | Sample Draws |\n")
         out.push_str("|---|---|---|---|---|---|\n")
         let cand_count = std.num.min(10u64, analysis.instancing.candidates.len())
@@ -223,10 +223,12 @@ priv fn instancing_section_text(analysis: gprof.analysis.ComprehensiveAnalysis) 
             let kb = fmt1(c.position_buffer_bytes.to_f64() / 1024.0)
             let tpi = gprof.report.format_num(c.triangles_per_instance)
             let ttris = gprof.report.format_num(c.total_triangles)
-            out.push_str("| ${kb} KB | ${tpi} | **${c.draw_count}** | ${ttris} | **-${c.potential_saved_draws} calls** | ${draws_sample} |\n")
+            out.push_str("| ${kb} KB | ${tpi} | **${c.draw_count}** | ${ttris} | **${c.potential_saved_draws} calls** | ${draws_sample} |\n")
         }
-        out.push_str("\n")
+    } else {
+        out.push_str("- No instancing or batching candidates detected.\n")
     }
+    out.push_str("\n")
     out.to_str() ?? ""
 }
 
@@ -368,7 +370,7 @@ pub fn format_full_report(capture: gprof.model.ParsedCapture, analysis: gprof.an
     out.push_str("| Metric | Value | Detail |\n")
     out.push_str("|---|---|---|\n")
     let total_commands = gprof.report.format_num(capture.summary.total_commands)
-    out.push_str("| **Total WebGL Commands** | **${total_commands}** | In single captured frame |\n")
+    out.push_str("| **Total WebGL Commands** | **${total_commands}** | In captured command stream |\n")
     out.push_str("| **Draw Calls** | **${capture.summary.draw_calls}** | ${capture.summary.draw_elements} elements, ${capture.summary.draw_elements_instanced} instanced elements, ${capture.summary.draw_arrays} arrays, ${capture.summary.draw_arrays_instanced} instanced arrays |\n")
     let triangles = gprof.report.format_num(capture.summary.triangles)
     out.push_str("| **Triangles** | **${triangles}** | Geometry rendered across all passes |\n")
@@ -380,7 +382,15 @@ pub fn format_full_report(capture: gprof.model.ParsedCapture, analysis: gprof.an
     out.push_str("| **Texture Binds** | **${capture.summary.texture_bind_calls}** | activeTexture / bindTexture calls |\n")
     out.push_str("| **Framebuffers (FBOs)** | **${capture.summary.active_fbo_count}** | ${capture.summary.fbo_bind_calls} bindFramebuffer calls |\n")
     let uploads_total = gprof.report.format_num(capture.summary.dynamic_uploads_count + capture.summary.buffer_subdata_calls)
-    out.push_str("| **Dynamic Uploads** | **${uploads_total}** | ${capture.summary.dynamic_uploads_count} texImage2D, ${capture.summary.buffer_subdata_calls} bufferSubData (${capture.summary.duplicate_buffer_uploads} duplicate) |\n")
+    let tex_parts: Vec<str> = []
+    if analysis.uploads.tex_image_calls > 0 {
+        tex_parts.push("${analysis.uploads.tex_image_calls} texImage2D")
+    }
+    if analysis.uploads.tex_sub_image_calls > 0 {
+        tex_parts.push("${analysis.uploads.tex_sub_image_calls} texSubImage2D")
+    }
+    let tex_label = if tex_parts.is_empty() { "0 texture uploads" } else { std.text.join(tex_parts, ", ") }
+    out.push_str("| **Dynamic Uploads** | **${uploads_total}** | ${tex_label}, ${capture.summary.buffer_subdata_calls} bufferSubData (${capture.summary.duplicate_buffer_uploads} duplicate) |\n")
     out.push_str("| **Redundant State Calls** | **${capture.state_changes.total_redundant_calls}** | Redundant depthMask, blend, depthTest, useProgram |\n")
     out.push_str("| **Index Buffer 32-bit** | **${capture.summary.index_32bit_draws}** | Draw calls using UNSIGNED_INT >65k verts (vs ${capture.summary.index_16bit_draws} 16-bit) |\n")
     out.push_str("\n")
@@ -511,7 +521,7 @@ test "report: full report" {
     assert report.contains("[Observed Fact]")
     assert report.contains("[Calculated Estimate]")
     assert report.contains("[Hypothesis / Candidate]")
-    assert report.contains("| **Total WebGL Commands** | **1,000** | In single captured frame |\n")
+    assert report.contains("| **Total WebGL Commands** | **1,000** | In captured command stream |\n")
     assert report.contains("| **Texture Memory (VRAM)** | **1.0 MB** | 4 textures in GPU memory |\n")
     assert report.contains("## 10. Geometry Buffers & Dynamic Uploads\n\n")
     assert report.contains("## 14. Detected WebGL & Engine Patterns Summary\n\n")
