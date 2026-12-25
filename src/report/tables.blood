@@ -1,0 +1,669 @@
+namespace gprof.report.tables
+
+// Port of `crates/gprof-core/src/report/tables.rs`.
+// Output text, column layout and formatting are kept byte-for-byte 1:1.
+
+pub fn format_states_table(analysis: gprof.analysis.states.StateAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# WebGL State Thrashing & Redundancy Audit\n\n")
+    let calls = gprof.report.format_num(analysis.total_state_calls)
+    let redundant = gprof.report.format_num(analysis.total_redundant_calls)
+    let pct = gprof.report.fmt1(analysis.overall_redundancy_pct)
+    out.push_str("- Total WebGL State Calls: **${calls}**\n")
+    out.push_str("- Total Redundant Calls: **${redundant}** (**${pct}%** redundant)\n")
+    out.push_str("- Draw Call Modes: **${analysis.opaque_draws}** opaque, **${analysis.blended_draws}** blended (alpha)\n\n")
+
+    out.push_str("## State Changes Breakdown\n\n")
+    out.push_str("| WebGL State Call | Total Calls | Redundant Calls | Redundant % |\n")
+    out.push_str("|---|---|---|---|\n")
+    for s in analysis.items {
+        if s.total_calls > 0 {
+            let spct = gprof.report.fmt1(s.redundant_pct)
+            out.push_str("| `${s.name}` | ${s.total_calls} | **${s.redundant_calls}** | **${spct}%** |\n")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn format_buffers_table(analysis: gprof.analysis.buffers.BufferAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Geometry Buffers & Dynamic Uploads Audit\n\n")
+    let mem = gprof.report.format_bytes(analysis.total_buffer_memory_bytes)
+    let upload_bytes = gprof.report.format_bytes(analysis.total_upload_bytes)
+    out.push_str("- Geometry Buffer Memory (VRAM): **${mem}**\n")
+    out.push_str("- Index Buffer Bitness: **${analysis.index_16bit_draws}** 16-bit draws, **${analysis.index_32bit_draws}** 32-bit draws\n")
+    out.push_str("- Dynamic Buffer Uploads: **${analysis.total_dynamic_uploads}** calls (${analysis.duplicate_dynamic_uploads} duplicate), **${upload_bytes}** uploaded/frame\n\n")
+
+    if !analysis.meshes_32bit.is_empty() {
+        out.push_str("## Draw Calls Using 32-Bit Index Buffers (UNSIGNED_INT >65k vertices)\n\n")
+        out.push_str("| Draw # | Command # | Triangles | Target FBO | Shader | World Pos |\n")
+        out.push_str("|---|---|---|---|---|---|\n")
+        for m in analysis.meshes_32bit {
+            let tris = gprof.report.format_num(m.triangles)
+            let pos = gprof.report.fmt_pos(m.world_position)
+            out.push_str("| #${m.draw_index} | #${m.command_id} | **${tris}** | ${m.fbo_name} | ${m.shader_name} | ${pos} |\n")
+        }
+        out.push_str("\n")
+    }
+
+    if !analysis.uploads.is_empty() {
+        out.push_str("## Dynamic Buffer Uploads (bufferSubData)\n\n")
+        out.push_str("| Command # | Target | Offset | Size | Duplicate | Origin Stack Trace |\n")
+        out.push_str("|---|---|---|---|---|---|\n")
+        for u in analysis.uploads {
+            out.push_str(gprof.report.upload_row(u))
+        }
+        out.push_str("\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+pub fn format_textures_table(textures: [gprof.model.TextureItem], top_n: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Textures Detailed Breakdown\n\n")
+    out.push_str("| ID | Dimensions | Category | Internal Format | Compressed | Method | Memory | Draws | Uniforms |\n")
+    out.push_str("|---|---|---|---|---|---|---|---|---|\n")
+    let count = std.num.min(top_n, textures.len())
+    for i in 0..count {
+        let t = textures[i]
+        let unames = "—"
+        if !t.uniform_names.is_empty() {
+            let parts: Vec<str> = []
+            for u in t.uniform_names {
+                parts.push(u.clone())
+            }
+            unames = std.text.join(parts, ", ")
+        }
+        let comp_str = match t.compression_status {
+            .Compressed => "Yes"
+            .Uncompressed => "No"
+            .Unknown => "Unknown"
+        }
+        let method_str = match t.estimation_method {
+            .StorageSize => "Storage Size"
+            .FormatCalculation => "Format Calc"
+            .EstimatedFallback => "Estimated"
+            .Unknown => "Unknown"
+        }
+        let cat_str = match t.category {
+            .ColorMaterial => "Color / Material"
+            .GpuAnimationData => "GPU Animation / VAT"
+            .RenderTarget => "Render Target"
+            .Unknown => "Unknown"
+        }
+        let mem = gprof.report.format_bytes(t.length)
+        out.push_str("| #${t.id} | ${t.width}x${t.height} | ${cat_str} | `${t.internal_format_name}` | ${comp_str} | ${method_str} | **${mem}** | ${t.draw_count} | ${unames} |\n")
+    }
+    out.to_str() ?? ""
+}
+
+pub fn format_compression_table(analysis: gprof.analysis.compression.CompressionAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Texture Compression & NPOT Audit\n\n")
+    out.push_str("- Total Textures in Frame: **${analysis.total_textures}**\n")
+    let unc = gprof.report.format_bytes(analysis.uncompressed_color_bytes)
+    out.push_str("- Uncompressed Color Textures: **${analysis.uncompressed_color_count}** (${unc})\n")
+    let ktx = gprof.report.format_bytes(analysis.estimated_ktx2_savings_bytes)
+    out.push_str("- Theoretical KTX2 (ASTC / BC7) Savings: **${ktx}** (~75% color VRAM upper bound)\n")
+    let vat = gprof.report.format_bytes(analysis.float_vat_bytes)
+    let half = gprof.report.format_bytes(analysis.estimated_half_float_savings_bytes)
+    out.push_str("- GPU Animation / VAT Data Textures: **${vat}** (Half-Float experimental test savings: ${half})\n")
+    let comp = gprof.report.format_bytes(analysis.compressed_bytes)
+    out.push_str("- Block-Compressed Textures: **${analysis.compressed_count}** (${comp})\n")
+    if analysis.unknown_count > 0 {
+        let unk = gprof.report.format_bytes(analysis.unknown_bytes)
+        out.push_str("- Unknown / Fallback Format Textures: **${analysis.unknown_count}** (${unk})\n")
+    }
+    out.push_str("- Non-Power-of-Two (NPOT) Textures: **${analysis.npot_count}** (WebGL 2 compliant; check CLAMP_TO_EDGE for WebGL 1 fallback)\n\n")
+
+    if !analysis.npot_textures.is_empty() {
+        out.push_str("## Non-Power-of-Two (NPOT) Textures List\n\n")
+        out.push_str("| ID | Dimensions | Memory | Category | Draws |\n")
+        out.push_str("|---|---|---|---|---|\n")
+        let count = std.num.min(25u64, analysis.npot_textures.len())
+        for i in 0..count {
+            let t = analysis.npot_textures[i]
+            let mem = gprof.report.format_bytes(t.memory_bytes)
+            let cat = if t.is_float { "GPU Animation / VAT" } else { "Color / Material" }
+            out.push_str("| #${t.id} | ${t.width}x${t.height} | **${mem}** | ${cat} | ${t.draw_count} |\n")
+        }
+        out.push_str("\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+pub fn format_fbo_table(analysis: gprof.analysis.fbo.FboAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Render Targets (FBO) VRAM Audit\n\n")
+    out.push_str("- Total Active FBOs: **${analysis.total_fbos_count}**\n")
+    let vram = gprof.report.format_bytes(analysis.total_offscreen_vram_bytes)
+    out.push_str("- Total Offscreen FBO VRAM: **${vram}**\n")
+    out.push_str(gprof.report.backbuffer_resolution_line(analysis.backbuffer_resolution))
+
+    out.push_str("## FBO Allocation Breakdown\n\n")
+    out.push_str("| FBO Name | Resolution | Dimension Source | Estimated VRAM | Passes | Draws | Tris | Oversized |\n")
+    out.push_str("|---|---|---|---|---|---|---|---|\n")
+    for f in analysis.fbos {
+        out.push_str(gprof.report.fbo_row(f))
+    }
+
+    out.to_str() ?? ""
+}
+
+pub fn format_sorting_table(analysis: gprof.analysis.sorting.SortingAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Material & Shader Sorting Efficiency Audit\n\n")
+    out.push_str("- Consecutive Shader Switches: **${analysis.total_switches}** (Phase-Constrained Min: **${analysis.min_possible_switches}**)\n")
+    out.push_str("- Reducible Shader Switches: **${analysis.reducible_switches}**\n")
+    out.push_str("- Driver Redundant useProgram Calls: **${analysis.api_redundant_use_program}**\n")
+    out.push_str("- Ping-Pong Switches (A -> B -> A): **${analysis.ping_pong_switches}**\n")
+    let eff = gprof.report.fmt1(analysis.overall_efficiency_pct)
+    out.push_str("- Overall Sorting Efficiency: **${eff}%**\n")
+    if analysis.total_opaque_after_blended > 0 {
+        out.push_str("- ℹ️ **Opaque Draws After Blend:** **${analysis.total_opaque_after_blended}** (verify if UI/overlay or 3D geometry)\n")
+    }
+    out.push_str("\n")
+
+    out.push_str("## Pass-by-Pass Sorting Efficiency\n\n")
+    out.push_str("| Pass # | FBO | Draws | Switches | Min (Constrained) | Reducible | Ping-Pong | Efficiency | Opaque After Blend |\n")
+    out.push_str("|---|---|---|---|---|---|---|---|---|\n")
+    for p in analysis.passes {
+        let peff = gprof.report.fmt1(p.efficiency_pct)
+        out.push_str("| #${p.pass_index} | `${p.fbo_name}` | ${p.draw_count} | ${p.shader_switches} | ${p.min_possible_switches} | **${p.reducible_switches}** | **${p.ping_pong_switches}** | **${peff}%** | ${p.opaque_after_blended} |\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+pub fn format_uniforms_table(analysis: gprof.analysis.uniforms.UniformStats) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Uniforms Overhead & Redundancy Audit\n\n")
+    let calls = gprof.report.format_num(analysis.total_calls)
+    let avg_api = gprof.report.fmt2(analysis.avg_api_calls_per_draw)
+    let avg_active = gprof.report.fmt1(analysis.avg_active_uniforms_per_draw)
+    let redundant = gprof.report.format_num(analysis.redundant_calls)
+    let red_pct = gprof.report.fmt1(analysis.redundancy_pct)
+    let total_bytes = gprof.report.format_bytes(analysis.total_bytes)
+    let redundant_bytes = gprof.report.format_bytes(analysis.redundant_bytes)
+    out.push_str("- Total gl.uniform* API Calls: **${calls}** (Average per draw: **${avg_api}**)\n")
+    out.push_str("- Active Uniform Declarations per Draw: **${avg_active}** (Max: **${analysis.max_uniforms_in_draw}**)\n")
+    out.push_str("- Redundant API Calls: **${redundant}** (**${red_pct}%** redundant)\n")
+    out.push_str("- CPU-to-Driver Payload: **${total_bytes}** (Redundant: **${redundant_bytes}**)\n")
+    out.push_str("- Matrix Uniform Calls: **${analysis.matrix_calls}** (Redundant: **${analysis.redundant_matrix_calls}**)\n\n")
+
+    if !analysis.redundant_by_type.is_empty() {
+        out.push_str("## Uniform Commands Breakdown\n\n")
+        out.push_str("| Uniform Command | Total Calls | Redundant Calls | Redundant % | Redundant Payload |\n")
+        out.push_str("|---|---|---|---|---|\n")
+        for t in analysis.redundant_by_type {
+            let total = gprof.report.format_num(t.total)
+            let red = gprof.report.format_num(t.redundant)
+            let pct = gprof.report.fmt1(t.redundant_pct)
+            let payload = gprof.report.format_bytes(t.redundant_bytes)
+            out.push_str("| `${t.type_name}` | ${total} | **${red}** | **${pct}%** | ${payload} |\n")
+        }
+        out.push_str("\n")
+    }
+
+    if !analysis.top_redundant_callers.is_empty() {
+        out.push_str("## Top Redundant Uniform Callsites\n\n")
+        out.push_str("| Callsite / Function | Total Calls | Redundant Calls | Redundant % |\n")
+        out.push_str("|---|---|---|---|\n")
+        for c in analysis.top_redundant_callers {
+            let pct = gprof.report.fmt1(c.redundant_pct)
+            out.push_str("| `${c.caller}` | ${c.total_calls} | **${c.redundant_calls}** | **${pct}%** |\n")
+        }
+        out.push_str("\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+pub fn format_overdraw_table(analysis: gprof.analysis.overdraw.OverdrawAnalysisResult) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Screen-Space Coverage & Estimated Fillrate Analysis\n\n")
+    let pixels = gprof.report.format_num(analysis.total_screen_pixels)
+    out.push_str("- Target Canvas Resolution: **${analysis.backbuffer_resolution.0}x${analysis.backbuffer_resolution.1}** (${pixels} pixels)\n")
+    let cov = gprof.report.fmt1(analysis.estimated_screenspace_coverage)
+    out.push_str("- Estimated Screen Coverage Multiplier: **${cov}x** (Coverage Level: **${analysis.risk_level}**)\n")
+    let quad_cov = gprof.report.fmt1(analysis.postprocess_quad_coverage)
+    let geo_cov = gprof.report.fmt1(analysis.geometry_coverage)
+    out.push_str("- Coverage Breakdown: **${quad_cov}x** post-process quads, **${geo_cov}x** scene geometry & blending\n")
+    let shaded = gprof.report.format_num(analysis.total_shaded_pixels_estimate)
+    out.push_str("- Estimated Shaded Pixel Equivalents: **${shaded}** pixels/frame\n")
+    out.push_str("- Full-Screen Post-Process Quads: **${analysis.fullscreen_quad_passes}**\n")
+    let btris = gprof.report.format_num(analysis.blended_triangles)
+    out.push_str("- Blended Transparent Draws: **${analysis.blended_draw_calls}** (${btris} triangles)\n")
+    if analysis.early_z_broken_draws > 0 {
+        out.push_str("- ℹ️ Opaque Draws After Blend: **${analysis.early_z_broken_draws}** (verify whether HUD/overlay or unorganized geometry)\n")
+    }
+    out.push_str("> [!NOTE]\n> ${analysis.methodology_disclaimer}\n\n")
+
+    out.push_str("## Pass-by-Pass Fillrate & Coverage Pressure\n\n")
+    out.push_str("| Pass # | FBO Name | Viewport | Draws | Quads | Blended Tris | Shaded Pixels Est. | Multiplier | Risk |\n")
+    out.push_str("|---|---|---|---|---|---|---|---|---|\n")
+    for p in analysis.pass_overdraw {
+        let ptris = gprof.report.format_num(p.blended_triangles)
+        let ppixels = gprof.report.format_num(p.estimated_shaded_pixels)
+        let mult = gprof.report.fmt1(p.estimated_fillrate_multiplier)
+        out.push_str("| #${p.pass_index} | `${p.fbo_name}` | ${p.resolution.0}x${p.resolution.1} | ${p.draw_count} | ${p.quad_draws} | ${ptris} | ${ppixels} | **${mult}x** | ${p.fillrate_pressure} |\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+pub fn format_scene_tree_table(analysis: gprof.analysis.scene_tree.SceneTreeAnalysisResult, top: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Scene Tree & Mesh Hierarchy Reconstruction\n\n")
+    out.push_str("- Reconstructed Scene Nodes: **${analysis.total_nodes}** (Note: SpectorJS capture does not retain scene mesh names; nodes are heuristically clustered by buffer size and position)\n\n")
+
+    out.push_str("## Scene Node Categories Breakdown\n\n")
+    out.push_str("| Inferred Category | Node Count | Total Draws | Total Triangles |\n")
+    out.push_str("|---|---|---|---|\n")
+    for c in analysis.categories_summary {
+        let tris = gprof.report.format_num(c.triangle_count)
+        out.push_str("| **${c.category}** | ${c.node_count} | ${c.draw_count} | **${tris}** |\n")
+    }
+    out.push_str("\n")
+
+    out.push_str("## Top Scene Nodes (Top ${top})\n\n")
+    out.push_str("| ID | Inferred Label | Inferred Category | Source Name | World Pos | Draws | Triangles | Passes | Shaders |\n")
+    out.push_str("|---|---|---|---|---|---|---|---|---|\n")
+    let count = std.num.min(top, analysis.nodes.len())
+    for i in 0..count {
+        let node = analysis.nodes[i]
+        let pos = gprof.report.fmt_pos(node.world_position)
+        let pass_parts: Vec<str> = []
+        for p in node.passes_used {
+            pass_parts.push("#${p}")
+        }
+        let passes_str = std.text.join(pass_parts, ", ")
+        let shader_parts: Vec<str> = []
+        for s in node.shaders {
+            shader_parts.push(s.replace("fragment:", "").replace("vertex:", ""))
+        }
+        let shaders_str = std.text.join(shader_parts, ", ")
+        let tris = gprof.report.format_num(node.total_triangles)
+        out.push_str("| #${node.id} | **${node.name}** | ${node.category} | *${node.source_name}* | ${pos} | ${node.draw_count} | **${tris}** | ${passes_str} | `${shaders_str}` |\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+test "bytes: thresholds" {
+    assert gprof.report.format_bytes(0) == "0 B"
+    assert gprof.report.format_bytes(1023) == "1023 B"
+    assert gprof.report.format_bytes(1024) == "1.0 KB"
+    assert gprof.report.format_bytes(1024 * 1024 - 1) == "1024.0 KB"
+    assert gprof.report.format_bytes(1024 * 1024) == "1.0 MB"
+    assert gprof.report.format_bytes(1024 * 1024 * 1024 - 1) == "1024.0 MB"
+    assert gprof.report.format_bytes(1024 * 1024 * 1024) == "1.00 GB"
+    assert gprof.report.format_bytes(3 * 1024 * 1024 * 1024 / 2) == "1.50 GB"
+}
+
+test "num: thousands separators" {
+    assert gprof.report.format_num(0) == "0"
+    assert gprof.report.format_num(999) == "999"
+    assert gprof.report.format_num(1000) == "1,000"
+    assert gprof.report.format_num(1234567) == "1,234,567"
+    assert gprof.report.format_num(1000000000) == "1,000,000,000"
+}
+
+test "tables: states table" {
+    let analysis = gprof.analysis.states.StateAnalysis {
+        total_state_calls: 1234,
+        total_redundant_calls: 56,
+        overall_redundancy_pct: 4.5,
+        opaque_draws: 12,
+        blended_draws: 3,
+        items: [
+            gprof.analysis.states.StateItem {
+                name: "depthMask",
+                total_calls: 20,
+                redundant_calls: 5,
+                redundant_pct: 25.0,
+            },
+            gprof.analysis.states.StateItem {
+                name: "unused",
+                total_calls: 0,
+            },
+        ],
+    }
+    let s = format_states_table(analysis)
+    assert s.starts_with("# WebGL State Thrashing & Redundancy Audit\n\n")
+    assert s.contains("- Total WebGL State Calls: **1,234**\n")
+    assert s.contains("- Total Redundant Calls: **56** (**4.5%** redundant)\n")
+    assert s.contains("- Draw Call Modes: **12** opaque, **3** blended (alpha)\n\n")
+    assert s.contains("| `depthMask` | 20 | **5** | **25.0%** |\n")
+    assert !s.contains("unused")
+}
+
+test "tables: buffers table" {
+    let analysis = gprof.analysis.buffers.BufferAnalysis {
+        total_buffer_memory_bytes: 2097152,
+        total_dynamic_uploads: 3,
+        duplicate_dynamic_uploads: 1,
+        total_upload_bytes: 128,
+        index_16bit_draws: 7,
+        index_32bit_draws: 2,
+        meshes_32bit: [
+            gprof.analysis.buffers.Index32BitMesh {
+                draw_index: 4,
+                command_id: 9,
+                triangles: 1000,
+                shader_name: "pbr",
+                fbo_name: "main",
+                world_position: .Some([1.0, 2.5, -3.0]),
+            },
+        ],
+        uploads: [
+            gprof.model.DynamicBufferUploadItem {
+                command_index: 11,
+                target_name: "ARRAY_BUFFER",
+                offset: 64,
+                size_bytes: 1024,
+                stack_trace: ["renderMesh"],
+                is_duplicate: true,
+            },
+        ],
+    }
+    let s = format_buffers_table(analysis)
+    assert s.starts_with("# Geometry Buffers & Dynamic Uploads Audit\n\n")
+    assert s.contains("- Geometry Buffer Memory (VRAM): **2.0 MB**\n")
+    assert s.contains("- Index Buffer Bitness: **7** 16-bit draws, **2** 32-bit draws\n")
+    assert s.contains("## Draw Calls Using 32-Bit Index Buffers (UNSIGNED_INT >65k vertices)\n\n")
+    assert s.contains("| #4 | #9 | **1,000** | main | pbr | (1.0, 2.5, -3.0) |\n")
+    assert s.contains("| #11 | ARRAY_BUFFER | 64 | 1.0 KB | ⚠️ Yes | `renderMesh` |\n")
+}
+
+test "tables: textures table" {
+    let textures: Vec<gprof.model.TextureItem> = [
+        gprof.model.TextureItem {
+            id: 3,
+            width: 512,
+            height: 256,
+            internal_format_name: "RGBA8",
+            compression_status: .Uncompressed,
+            estimation_method: .FormatCalculation,
+            category: .ColorMaterial,
+            length: 1536,
+            draw_count: 4,
+            uniform_names: ["albedo", "detail"],
+        },
+        gprof.model.TextureItem {
+            id: 8,
+            width: 64,
+            height: 64,
+            internal_format_name: "RGBA16F",
+            compression_status: .Unknown,
+            estimation_method: .EstimatedFallback,
+            category: .GpuAnimationData,
+            length: 32,
+            draw_count: 1,
+        },
+    ]
+    let s = format_textures_table(textures, 1)
+    assert s.starts_with("# Textures Detailed Breakdown\n\n")
+    assert s.contains("##") == false
+    assert s.contains("| #3 | 512x256 | Color / Material | `RGBA8` | No | Format Calc | **1.5 KB** | 4 | albedo, detail |\n")
+    assert !s.contains("#8")
+}
+
+test "tables: compression table" {
+    let analysis = gprof.analysis.compression.CompressionAnalysis {
+        total_textures: 3,
+        uncompressed_color_count: 1,
+        uncompressed_color_bytes: 2048,
+        compressed_count: 1,
+        compressed_bytes: 1024,
+        unknown_count: 1,
+        unknown_bytes: 512,
+        estimated_ktx2_savings_bytes: 1572864,
+        float_vat_bytes: 1048576,
+        estimated_half_float_savings_bytes: 524288,
+        npot_count: 2,
+        npot_textures: [
+            gprof.analysis.compression.NpotTextureItem {
+                id: 2,
+                width: 300,
+                height: 200,
+                memory_bytes: 1048576,
+                draw_count: 1,
+                is_float: false,
+            },
+            gprof.analysis.compression.NpotTextureItem {
+                id: 3,
+                width: 100,
+                height: 50,
+                memory_bytes: 1024,
+                draw_count: 2,
+                is_float: true,
+            },
+        ],
+    }
+    let s = format_compression_table(analysis)
+    assert s.starts_with("# Texture Compression & NPOT Audit\n\n")
+    assert s.contains("- Total Textures in Frame: **3**\n")
+    assert s.contains("- Uncompressed Color Textures: **1** (2.0 KB)\n")
+    assert s.contains("- Theoretical KTX2 (ASTC / BC7) Savings: **1.5 MB** (~75% color VRAM upper bound)\n")
+    assert s.contains("- GPU Animation / VAT Data Textures: **1.0 MB** (Half-Float experimental test savings: 512.0 KB)\n")
+    assert s.contains("- Block-Compressed Textures: **1** (1.0 KB)\n")
+    assert s.contains("- Unknown / Fallback Format Textures: **1** (512 B)\n")
+    assert s.contains("- Non-Power-of-Two (NPOT) Textures: **2** (WebGL 2 compliant; check CLAMP_TO_EDGE for WebGL 1 fallback)\n\n")
+    assert s.contains("## Non-Power-of-Two (NPOT) Textures List\n\n")
+    assert s.contains("| #2 | 300x200 | **1.0 MB** | Color / Material | 1 |\n")
+    assert s.contains("| #3 | 100x50 | **1.0 KB** | GPU Animation / VAT | 2 |\n")
+    assert s.ends_with("|\n\n")
+}
+
+test "tables: fbo table" {
+    let analysis = gprof.analysis.fbo.FboAnalysis {
+        total_fbos_count: 2,
+        total_offscreen_vram_bytes: 1572864,
+        backbuffer_resolution: .Some((1280, 720)),
+        fbos: [
+            gprof.analysis.fbo.FboSummaryItem {
+                fbo_name: "GlowFBO",
+                width: 640,
+                height: 360,
+                dimension_source: "Pass Viewport",
+                vram_bytes: 1572864,
+                pass_count: 2,
+                draw_count: 4,
+                triangles: 1234,
+                is_oversized: true,
+            },
+            gprof.analysis.fbo.FboSummaryItem {
+                fbo_name: "UnknownFBO",
+                width: 0,
+                height: 0,
+                dimension_source: "Unknown",
+                vram_bytes: 0,
+                pass_count: 0,
+                draw_count: 0,
+                triangles: 0,
+                is_oversized: false,
+            },
+        ],
+    }
+    let s = format_fbo_table(analysis)
+    assert s.starts_with("# Render Targets (FBO) VRAM Audit\n\n")
+    assert s.contains("- Total Active FBOs: **2**\n")
+    assert s.contains("- Total Offscreen FBO VRAM: **1.5 MB**\n")
+    assert s.contains("- Canvas DrawingBuffer Resolution: **1280x720**\n\n")
+    assert s.contains("| `GlowFBO` | 640x360 | Pass Viewport | **1.5 MB** | 2 | 4 | 1,234 | ⚠️ Candidate |\n")
+    assert s.contains("| `UnknownFBO` | — | Unknown | **0 B** | 0 | 0 | 0 | No |\n")
+
+    let no_bb = gprof.analysis.fbo.FboAnalysis {
+        total_fbos_count: 1,
+        total_offscreen_vram_bytes: 1024,
+        backbuffer_resolution: .None,
+        fbos: [],
+    }
+    let s2 = format_fbo_table(no_bb)
+    assert !s2.contains("Canvas DrawingBuffer Resolution")
+    assert s2.contains("- Total Offscreen FBO VRAM: **1.0 KB**\n\n## FBO Allocation Breakdown\n\n")
+}
+
+test "tables: sorting table" {
+    let analysis = gprof.analysis.sorting.SortingAnalysis {
+        total_switches: 100,
+        min_possible_switches: 70,
+        reducible_switches: 30,
+        api_redundant_use_program: 7,
+        ping_pong_switches: 9,
+        overall_efficiency_pct: 70.0,
+        total_opaque_after_blended: 3,
+        passes: [
+            gprof.analysis.sorting.PassSortingItem {
+                pass_index: 0,
+                fbo_name: "Backbuffer",
+                draw_count: 50,
+                shader_switches: 60,
+                min_possible_switches: 45,
+                reducible_switches: 15,
+                ping_pong_switches: 4,
+                efficiency_pct: 75.0,
+                opaque_after_blended: 2,
+            },
+        ],
+    }
+    let s = format_sorting_table(analysis)
+    assert s.starts_with("# Material & Shader Sorting Efficiency Audit\n\n")
+    assert s.contains("- Consecutive Shader Switches: **100** (Phase-Constrained Min: **70**)\n")
+    assert s.contains("- Reducible Shader Switches: **30**\n")
+    assert s.contains("- Driver Redundant useProgram Calls: **7**\n")
+    assert s.contains("- Ping-Pong Switches (A -> B -> A): **9**\n")
+    assert s.contains("- Overall Sorting Efficiency: **70.0%**\n")
+    assert s.contains("- ℹ️ **Opaque Draws After Blend:** **3** (verify if UI/overlay or 3D geometry)\n\n")
+    assert s.contains("## Pass-by-Pass Sorting Efficiency\n\n")
+    assert s.contains("| #0 | `Backbuffer` | 50 | 60 | 45 | **15** | **4** | **75.0%** | 2 |\n")
+}
+
+test "tables: uniforms table" {
+    let analysis = gprof.analysis.uniforms.UniformStats {
+        total_calls: 1500,
+        redundant_calls: 300,
+        redundancy_pct: 20.0,
+        total_bytes: 5000,
+        redundant_bytes: 1000,
+        matrix_calls: 5,
+        redundant_matrix_calls: 2,
+        avg_api_calls_per_draw: 3.5,
+        avg_active_uniforms_per_draw: 4.25,
+        max_uniforms_in_draw: 8,
+        redundant_by_type: [
+            gprof.analysis.uniforms.UniformTypeStat {
+                type_name: "uColor",
+                total: 1500,
+                redundant: 300,
+                redundant_pct: 20.0,
+                redundant_bytes: 1000,
+            },
+        ],
+        top_redundant_callers: [
+            gprof.analysis.uniforms.UniformCallerStat {
+                caller: "renderMesh",
+                total_calls: 1500,
+                redundant_calls: 300,
+                redundant_pct: 20.0,
+            },
+        ],
+    }
+    let s = format_uniforms_table(analysis)
+    assert s.starts_with("# Uniforms Overhead & Redundancy Audit\n\n")
+    assert s.contains("- Total gl.uniform* API Calls: **1,500** (Average per draw: **3.50**)\n")
+    assert s.contains("- Active Uniform Declarations per Draw: **4.2** (Max: **8**)\n")
+    assert s.contains("- Redundant API Calls: **300** (**20.0%** redundant)\n")
+    assert s.contains("- CPU-to-Driver Payload: **4.9 KB** (Redundant: **1000 B**)\n")
+    assert s.contains("- Matrix Uniform Calls: **5** (Redundant: **2**)\n\n")
+    assert s.contains("## Uniform Commands Breakdown\n\n")
+    assert s.contains("| `uColor` | 1,500 | **300** | **20.0%** | 1000 B |\n")
+    assert s.contains("## Top Redundant Uniform Callsites\n\n")
+    assert s.contains("| `renderMesh` | 1500 | **300** | **20.0%** |\n")
+}
+
+test "tables: overdraw table" {
+    let analysis = gprof.analysis.overdraw.OverdrawAnalysisResult {
+        total_screen_pixels: 480000,
+        backbuffer_resolution: (800, 600),
+        total_shaded_pixels_estimate: 1234567,
+        estimated_screenspace_coverage: 2.5,
+        postprocess_quad_coverage: 1.0,
+        geometry_coverage: 1.5,
+        fullscreen_quad_passes: 1,
+        blended_draw_calls: 3,
+        blended_triangles: 1234,
+        early_z_broken_draws: 2,
+        pass_overdraw: [
+            gprof.analysis.overdraw.PassOverdrawItem {
+                pass_index: 0,
+                fbo_name: "Backbuffer",
+                resolution: (800, 600),
+                draw_count: 5,
+                quad_draws: 1,
+                blended_triangles: 1000,
+                estimated_shaded_pixels: 1200000,
+                estimated_fillrate_multiplier: 2.5,
+                fillrate_pressure: "High",
+            },
+        ],
+        risk_level: "High Screen Coverage",
+        methodology_disclaimer: "Test disclaimer.",
+    }
+    let s = format_overdraw_table(analysis)
+    assert s.starts_with("# Screen-Space Coverage & Estimated Fillrate Analysis\n\n")
+    assert s.contains("- Target Canvas Resolution: **800x600** (480,000 pixels)\n")
+    assert s.contains("- Estimated Screen Coverage Multiplier: **2.5x** (Coverage Level: **High Screen Coverage**)\n")
+    assert s.contains("- Coverage Breakdown: **1.0x** post-process quads, **1.5x** scene geometry & blending\n")
+    assert s.contains("- Estimated Shaded Pixel Equivalents: **1,234,567** pixels/frame\n")
+    assert s.contains("- Full-Screen Post-Process Quads: **1**\n")
+    assert s.contains("- Blended Transparent Draws: **3** (1,234 triangles)\n")
+    assert s.contains("- ℹ️ Opaque Draws After Blend: **2** (verify whether HUD/overlay or unorganized geometry)\n")
+    assert s.contains("> [!NOTE]\n> Test disclaimer.\n\n")
+    assert s.contains("## Pass-by-Pass Fillrate & Coverage Pressure\n\n")
+    assert s.contains("| #0 | `Backbuffer` | 800x600 | 5 | 1 | 1,000 | 1,200,000 | **2.5x** | High |\n")
+}
+
+test "tables: scene tree table" {
+    let analysis = gprof.analysis.scene_tree.SceneTreeAnalysisResult {
+        total_nodes: 2,
+        categories_summary: [
+            gprof.analysis.scene_tree.NodeCategorySummary {
+                category: "[Heuristic] Scene Geometry",
+                node_count: 2,
+                draw_count: 2,
+                triangle_count: 30000,
+            },
+        ],
+        nodes: [
+            gprof.analysis.scene_tree.SceneNodeItem {
+                id: 1,
+                name: "Mesh",
+                category: "[Heuristic] Scene Geometry",
+                source_name: "unknown",
+                world_position: .Some([1.0, 2.5, -3.0]),
+                draw_count: 2,
+                total_triangles: 30000,
+                passes_used: [0, 1],
+                shaders: ["fragment:foo", "vertex:bar"],
+            },
+            gprof.analysis.scene_tree.SceneNodeItem {
+                id: 2,
+                name: "Second",
+                category: "[Heuristic] Scene Geometry",
+                source_name: "unknown",
+            },
+        ],
+    }
+    let s = format_scene_tree_table(analysis, 1)
+    assert s.starts_with("# Scene Tree & Mesh Hierarchy Reconstruction\n\n")
+    assert s.contains("- Reconstructed Scene Nodes: **2** (Note: SpectorJS capture does not retain scene mesh names; nodes are heuristically clustered by buffer size and position)\n\n")
+    assert s.contains("## Scene Node Categories Breakdown\n\n")
+    assert s.contains("| **[Heuristic] Scene Geometry** | 2 | 2 | **30,000** |\n\n")
+    assert s.contains("## Top Scene Nodes (Top 1)\n\n")
+    assert s.contains("| #1 | **Mesh** | [Heuristic] Scene Geometry | *unknown* | (1.0, 2.5, -3.0) | 2 | **30,000** | #0, #1 | `foo, bar` |\n")
+    assert !s.contains("Second")
+}

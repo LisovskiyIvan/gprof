@@ -1,0 +1,387 @@
+namespace gprof.parser.texwalk
+
+// Fast raw JSON scanner for Spector texture discovery.
+// CONTRACT: same result and merge rule as `gprof.parser.textures.collect`, but walks the raw
+// bytes once with bulk string skipping (`find_escape`) and parses `__SPECTOR_Object_TAG` /
+// `__SPECTOR_Object_CustomData` objects in place instead of rescanning them per field.
+
+priv fn is_ws(c: u8) -> bool {
+    c == 32 || c == 10 || c == 9 || c == 13
+}
+
+priv fn skip_ws(b: [u8], i: u64, n: u64) -> u64 {
+    let p = i
+    while p < n && is_ws(b[p]) {
+        p += 1
+    }
+    p
+}
+
+priv fn bad(i: u64) -> std.json.Bad {
+    std.json.Bad { at: i, expected: "json value", found: .Other }
+}
+
+// Returns the offset just past the closing quote. Only `"` and `\` matter inside a string;
+// everything else, including base64 payloads, is skipped in bulk.
+priv fn skip_string(b: [u8], i: u64, n: u64) -> u64 fails { std.json.Bad } {
+    if i >= n || b[i] != 34 { fail bad(i) }
+    let p = i + 1
+    while p < n {
+        let j = std.json.find_escape(b, p)
+        if j >= n { fail bad(p) }
+        if b[j] == 34 { return j + 1 }
+        p = j + 2
+    }
+    fail bad(p)
+}
+
+// End of a scalar token (number / true / false / null). Input is already validated by the
+// cursor walk around us, but literals and number starts are still checked so malformed input
+// fails `std.json.Bad` instead of being silently accepted.
+priv fn prim_end(b: [u8], i: u64, n: u64) -> u64 fails { std.json.Bad } {
+    if i >= n { fail bad(i) }
+    let c = b[i]
+    if c == 116 {
+        if i + 4 <= n && b[i + 1] == 114 && b[i + 2] == 117 && b[i + 3] == 101 { return i + 4 }
+        fail bad(i)
+    } else if c == 102 {
+        if i + 5 <= n && b[i + 1] == 97 && b[i + 2] == 108 && b[i + 3] == 115 && b[i + 4] == 101 { return i + 5 }
+        fail bad(i)
+    } else if c == 110 {
+        if i + 4 <= n && b[i + 1] == 117 && b[i + 2] == 108 && b[i + 3] == 108 { return i + 4 }
+        fail bad(i)
+    }
+    if !((c >= 48 && c <= 57) || c == 45) { fail bad(i) }
+    let s = i
+    let p = i
+    while p < n {
+        let d = b[p]
+        if is_ws(d) || d == 44 || d == 93 || d == 125 || d == 58 || d == 123 || d == 91 || d == 34 {
+            break
+        }
+        p += 1
+    }
+    if p == s { fail bad(p) }
+    p
+}
+
+// u64 from a token: digits only, no sign/fraction/exponent, checked overflow.
+pub fn token_u64(b: [u8], s: u64, e: u64) -> Option<u64> {
+    if e <= s { return .None }
+    let v: u64 = 0
+    let i = s
+    while i < e {
+        let c = b[i]
+        if c < 48 || c > 57 { return .None }
+        let d = (c - 48).to_u64()
+        let lim = (18_446_744_073_709_551_615u64 - d) / 10
+        if v > lim { return .None }
+        v = v * 10 + d
+        i += 1
+    }
+    .Some(v)
+}
+
+priv fn decode_str(b: [u8], s: u64, e: u64) -> str fails { std.json.Bad } {
+    if std.bytes.find_byte(b, s, e, 92) >= e {
+        return std.text.from_utf8_lossy(b[s..e])
+    }
+    let raw = b[s - 1..e + 1]
+    std.json.Cursor.new(raw).as_str()?
+}
+
+priv fn str_is(b: [u8], s: u64, e: u64, want: str) -> bool fails { std.json.Bad } {
+    if std.bytes.find_byte(b, s, e, 92) >= e {
+        return std.json.key_eq(b[s..e], want)
+    }
+    decode_str(b, s, e)? == want
+}
+
+// Reads a scalar field value. Containers are still walked (nested tags stay discoverable) and
+// yield `.None` for the scalar extraction, matching serde's `as_* -> None`.
+priv fn read_u64_field(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> (u64, Option<u64>) fails { std.json.Bad } {
+    let c = b[i]
+    if c == 123 || c == 91 {
+        let ni = walk(b, i, n, depth, mut map)?
+        return (ni, .None)
+    }
+    if c == 34 {
+        let ni = skip_string(b, i, n)?
+        return (ni, .None)
+    }
+    let e = prim_end(b, i, n)?
+    (e, token_u64(b, i, e))
+}
+
+priv fn read_bool_field(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> (u64, Option<bool>) fails { std.json.Bad } {
+    let (e, _) = read_u64_field(b, i, n, depth, mut map)?
+    if e == i + 4 && b[i] == 116 && b[i + 1] == 114 && b[i + 2] == 117 && b[i + 3] == 101 {
+        return (e, .Some(true))
+    }
+    if e == i + 5 && b[i] == 102 && b[i + 1] == 97 && b[i + 2] == 108 && b[i + 3] == 115 && b[i + 4] == 101 {
+        return (e, .Some(false))
+    }
+    (e, .None)
+}
+
+priv fn read_str_field(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> (u64, Option<str>) fails { std.json.Bad } {
+    let c = b[i]
+    if c == 123 || c == 91 {
+        let ni = walk(b, i, n, depth, mut map)?
+        return (ni, .None)
+    }
+    if c == 34 {
+        let e = skip_string(b, i, n)?
+        let s = decode_str(b, i + 1, e - 1)?
+        return (e, .Some(s))
+    }
+    let e = prim_end(b, i, n)?
+    (e, .None)
+}
+
+@inline(always)
+priv fn field_head(b: [u8], p: u64, n: u64) -> (u64, u64, u64) fails { std.json.Bad } {
+    let ks = skip_ws(b, p, n)
+    if ks >= n || b[ks] != 34 { fail bad(ks) }
+    let ke = skip_string(b, ks, n)? - 1
+    let cs = skip_ws(b, ke + 1, n)
+    if cs >= n || b[cs] != 58 { fail bad(cs) }
+    let vs = skip_ws(b, cs + 1, n)
+    if vs >= n { fail bad(vs) }
+    (ks, ke, vs)
+}
+
+// Returns (position after the separator, true when the container closed).
+@inline(always)
+priv fn container_step(b: [u8], p: u64, n: u64, close: u8) -> (u64, bool) fails { std.json.Bad } {
+    let se = skip_ws(b, p, n)
+    if se >= n { fail bad(se) }
+    if b[se] == 44 { return (se + 1, false) }
+    if b[se] == close { return (se + 1, true) }
+    fail bad(se)
+}
+
+priv fn cd_field_id(key: [u8]) -> u64 {
+    if std.json.key_eq(key, "width") { return 0 }
+    if std.json.key_eq(key, "height") { return 1 }
+    if std.json.key_eq(key, "format") { return 2 }
+    if std.json.key_eq(key, "internalFormat") { return 3 }
+    if std.json.key_eq(key, "type") { return 4 }
+    if std.json.key_eq(key, "length") { return 5 }
+    if std.json.key_eq(key, "isCompressed") { return 6 }
+    if std.json.key_eq(key, "target") { return 7 }
+    9
+}
+
+priv fn cd_set_u64(mut item: gprof.parser.textures.RawTexData, code: u64, x: u64) {
+    match code {
+        0 => item.width = x.to_u32(),
+        1 => item.height = x.to_u32(),
+        2 => item.format = x.to_u32(),
+        3 => item.internal_format = x.to_u32(),
+        4 => item.tex_type = x.to_u32(),
+        _ => item.length = x,
+    }
+}
+
+priv fn parse_cd(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> (u64, gprof.parser.textures.RawTexData) fails { std.json.Bad } {
+    // b[i] == '{'; depth is this object's depth.
+    let item = gprof.parser.textures.RawTexData.new()
+    let q = skip_ws(b, i + 1, n)
+    if q < n && b[q] == 125 { return (q + 1, item) }
+    let seen: u64 = 0
+    let p = q
+    while true {
+        let (ks, ke, vs) = field_head(b, p, n)?
+        let key = b[ks + 1..ke]
+        let code = cd_field_id(key)
+        if code < 6 {
+            let (ni, v) = read_u64_field(b, vs, n, depth + 1, mut map)?
+            p = ni
+            let bit = 1u64 << code
+            if v is .Some(x) && (seen & bit) == 0 {
+                cd_set_u64(mut item, code, x)
+                seen |= bit
+            }
+        } else if code == 6 {
+            let (ni, v) = read_bool_field(b, vs, n, depth + 1, mut map)?
+            p = ni
+            if (seen & 64) == 0 {
+                seen |= 64
+                if v is .Some(x) { item.is_compressed = x }
+            }
+        } else if code == 7 {
+            let (ni, v) = read_str_field(b, vs, n, depth + 1, mut map)?
+            p = ni
+            if v is .Some(s) && (seen & 128) == 0 { item.target = s; seen |= 128 }
+        } else {
+            p = walk(b, vs, n, depth + 1, mut map)?
+        }
+        let (np, closed) = container_step(b, p, n, 125)?
+        if closed { return (np, item) }
+        p = np
+    }
+    (p, item)
+}
+
+priv fn read_tag_type(b: [u8], vs: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> (u64, bool) fails { std.json.Bad } {
+    let c = b[vs]
+    if c == 34 {
+        let e = skip_string(b, vs, n)?
+        return (e, str_is(b, vs + 1, e - 1, "WebGLTexture")?)
+    } else if c == 123 || c == 91 {
+        return (walk(b, vs, n, depth + 1, mut map)?, false)
+    }
+    (prim_end(b, vs, n)?, false)
+}
+
+priv fn parse_tag(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> (u64, bool, Option<u64>) fails { std.json.Bad } {
+    // b[i] == '{'; depth is this object's depth.
+    let q = skip_ws(b, i + 1, n)
+    if q < n && b[q] == 125 { return (q + 1, false, .None) }
+    let is_tex = false
+    let id_opt: Option<u64> = .None
+    let seen_type = false
+    let seen_id = false
+    let p = q
+    while true {
+        let (ks, ke, vs) = field_head(b, p, n)?
+        let key = b[ks + 1..ke]
+        if std.json.key_eq(key, "typeName") {
+            if seen_type {
+                p = walk(b, vs, n, depth + 1, mut map)?
+            } else {
+                seen_type = true
+                let (ni, is_t) = read_tag_type(b, vs, n, depth, mut map)?
+                p = ni
+                is_tex = is_t
+            }
+        } else if std.json.key_eq(key, "id") {
+            if seen_id {
+                p = walk(b, vs, n, depth + 1, mut map)?
+            } else {
+                seen_id = true
+                let (ni, v) = read_u64_field(b, vs, n, depth + 1, mut map)?
+                p = ni
+                id_opt = v
+            }
+        } else {
+            p = walk(b, vs, n, depth + 1, mut map)?
+        }
+        let (np, closed) = container_step(b, p, n, 125)?
+        if closed { return (np, is_tex, id_opt) }
+        p = np
+    }
+    (p, is_tex, id_opt)
+}
+
+priv fn walk_array(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> u64 fails { std.json.Bad } {
+    let q = skip_ws(b, i + 1, n)
+    if q < n && b[q] == 93 { return q + 1 }
+    let p = q
+    while true {
+        p = walk(b, p, n, depth + 1, mut map)?
+        let (np, closed) = container_step(b, p, n, 93)?
+        p = np
+        if closed { return p }
+    }
+    p
+}
+
+priv fn tex_should_replace(map: Map<u32, gprof.parser.textures.RawTexData>, id: u32, item: gprof.parser.textures.RawTexData) -> bool {
+    if map.get_view(id) is .Some(existing) {
+        item.length > existing.length || (existing.internal_format == 0 && item.internal_format != 0)
+    } else {
+        true
+    }
+}
+
+priv fn merge_walked_texture(mut map: Map<u32, gprof.parser.textures.RawTexData>, tag_id: Option<u64>, move item: gprof.parser.textures.RawTexData) {
+    if tag_id is .Some(raw) {
+        let id = raw.to_u32()
+        if item.is_compressed || gprof.gl_enum.is_compressed_format(item.internal_format) || gprof.gl_enum.is_compressed_format(item.format) {
+            item.is_compressed = true
+        }
+        if tex_should_replace(map, id, item) {
+            map.insert(id, item)
+        }
+    }
+}
+
+priv fn walk_object(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> u64 fails { std.json.Bad } {
+    // b[i] == '{'; depth is this object's depth.
+    let q = skip_ws(b, i + 1, n)
+    if q < n && b[q] == 125 { return q + 1 }
+    let is_tex = false
+    let tag_id: Option<u64> = .None
+    let tag_seen = false
+    let cd_seen = false
+    let item = gprof.parser.textures.RawTexData.new()
+    let p = q
+    while true {
+        let (ks, ke, vs) = field_head(b, p, n)?
+        let key = b[ks + 1..ke]
+        if std.json.key_eq(key, "__SPECTOR_Object_TAG") {
+            if tag_seen {
+                p = walk(b, vs, n, depth + 1, mut map)?
+            } else if b[vs] == 123 {
+                tag_seen = true
+                let (ni, t_tex, t_id) = parse_tag(b, vs, n, depth + 1, mut map)?
+                p = ni
+                is_tex = t_tex
+                tag_id = t_id
+            } else {
+                tag_seen = true
+                p = walk(b, vs, n, depth + 1, mut map)?
+            }
+        } else if std.json.key_eq(key, "__SPECTOR_Object_CustomData") {
+            if cd_seen || b[vs] != 123 {
+                cd_seen = true
+                p = walk(b, vs, n, depth + 1, mut map)?
+            } else {
+                cd_seen = true
+                let (ni, it) = parse_cd(b, vs, n, depth + 1, mut map)?
+                p = ni
+                item.width = it.width
+                item.height = it.height
+                item.format = it.format
+                item.internal_format = it.internal_format
+                item.tex_type = it.tex_type
+                item.length = it.length
+                item.is_compressed = it.is_compressed
+                item.target = it.target
+            }
+        } else {
+            p = walk(b, vs, n, depth + 1, mut map)?
+        }
+        let (np, closed) = container_step(b, p, n, 125)?
+        p = np
+        if closed { break }
+    }
+    if is_tex {
+        merge_walked_texture(mut map, tag_id, move item)
+    }
+    p
+}
+
+priv fn walk(b: [u8], i: u64, n: u64, depth: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> u64 fails { std.json.Bad } {
+    if depth > std.json.MAX_DEPTH { fail bad(i) }
+    let p = skip_ws(b, i, n)
+    if p >= n { fail bad(p) }
+    let c = b[p]
+    if c == 123 { return walk_object(b, p, n, depth, mut map)? }
+    if c == 91 { return walk_array(b, p, n, depth, mut map)? }
+    if c == 34 { return skip_string(b, p, n)? }
+    prim_end(b, p, n)?
+}
+
+/// Walks one value inside a larger buffer, collecting textures and returning the offset just
+/// past it. Combines the structural skip with collection in a single pass.
+pub fn collect_value_end(b: [u8], start: u64, n: u64, mut map: Map<u32, gprof.parser.textures.RawTexData>) -> u64 fails { std.json.Bad } {
+    walk(b, start, n, 0, mut map)?
+}
+
+pub fn collect(raw: [u8], mut map: Map<u32, gprof.parser.textures.RawTexData>) fails { std.json.Bad } {
+    if std.bytes.find(raw, 0, raw.len(), "__SPECTOR_Object_TAG") >= raw.len() { return }
+    let _ = walk(raw, 0, raw.len(), 0, mut map)?
+}

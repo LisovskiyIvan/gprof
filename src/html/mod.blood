@@ -1,0 +1,635 @@
+namespace gprof.html
+
+// Port of `crates/gprof-core/src/html/mod.rs`.
+// Generates the standalone interactive HTML dashboard, byte-for-byte 1:1
+// with the Rust template (no escaping, same sections/rows/order/numbers).
+
+priv fn finish(out: std.bytes.Bytes) -> str {
+    out.to_str() ?? ""
+}
+
+priv fn fmt1(x: f64) -> str {
+    std.text.fmt_f64_fixed_ties_even(x, 1)
+}
+
+priv fn pos_text(p: Option<[f32; 3]>) -> str {
+    if p is .Some(v) {
+        let x = std.text.fmt_f32_fixed_ties_even(v[0], 1)
+        let y = std.text.fmt_f32_fixed_ties_even(v[1], 1)
+        let z = std.text.fmt_f32_fixed_ties_even(v[2], 1)
+        "(${x}, ${y}, ${z})"
+    } else {
+        "—"
+    }
+}
+
+priv struct SeverityStyle {
+    pub bg_color: str = ""
+    pub border_color: str = ""
+    pub emoji: str = ""
+    pub label: str = ""
+}
+
+priv fn severity_style(severity: str) -> SeverityStyle {
+    let sev = std.text.lower(severity)
+    let is_critical = sev == "critical"
+    let is_high = sev == "high"
+    let is_medium = sev == "medium"
+
+    let bg_color = if is_critical {
+        "rgba(239, 68, 68, 0.15)"
+    } else if is_high {
+        "rgba(249, 115, 22, 0.15)"
+    } else if is_medium {
+        "rgba(234, 179, 8, 0.15)"
+    } else {
+        "rgba(59, 130, 246, 0.15)"
+    }
+    let border_color = if is_critical {
+        "#ef4444"
+    } else if is_high {
+        "#f97316"
+    } else if is_medium {
+        "#eab308"
+    } else {
+        "#3b82f6"
+    }
+    let sev_emoji = if is_critical {
+        "🔴"
+    } else if is_high {
+        "🟠"
+    } else if is_medium {
+        "🟡"
+    } else {
+        "ℹ️"
+    }
+    let sev_label = if is_critical {
+        "CRITICAL"
+    } else if is_high {
+        "HIGH"
+    } else if is_medium {
+        "MEDIUM"
+    } else {
+        "LOW"
+    }
+    SeverityStyle {
+        bg_color: bg_color,
+        border_color: border_color,
+        emoji: sev_emoji,
+        label: sev_label,
+    }
+}
+
+priv fn lint_card(r: gprof.analysis.lint.LintRule) -> str {
+    let style = severity_style(r.severity)
+    let border_color = style.border_color
+    let bg_color = style.bg_color
+    let sev_emoji = style.emoji
+    let sev_label = style.label
+    let rule_id = r.id
+    let rule_title = r.title
+    let impact = r.impact
+    let description = r.description
+    let code_fix = r.code_fix
+    """
+<div class="card" style="border-left: 4px solid ${border_color}; background: ${bg_color}; margin-bottom: 16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h3 style="margin:0;">${sev_emoji} [${rule_id}] ${rule_title}</h3>
+                    <span class="badge" style="background:${border_color};">${sev_label}</span>
+                </div>
+                <p style="margin:8px 0; color:#cbd5e1;"><strong>Impact:</strong> ${impact}</p>
+                <p style="margin:8px 0; color:#94a3b8;">${description}</p>
+                <div style="margin-top:10px;">
+                    <div style="font-size:12px; color:#38bdf8; font-weight:600; margin-bottom:4px;">TypeScript / Babylon.js Fix:</div>
+                    <pre><code>${code_fix}</code></pre>
+                </div>
+            </div>
+"""
+}
+
+priv fn lint_cards_text(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    for r in analysis.lint.rules {
+        out.push_str(lint_card(r))
+    }
+    finish(out)
+}
+
+priv fn passes_rows_text(capture: gprof.model.ParsedCapture) -> str {
+    let out = std.bytes.Bytes.new()
+    for p_idx in 0..capture.passes.len() {
+        let p = capture.passes[p_idx]
+        let vw: u32 = if p.viewport_width is .Some(w) { w } else { 0 }
+        let vh: u32 = if p.viewport_height is .Some(h) { h } else { 0 }
+        let res_str = if vw > 0 && vh > 0 { "${vw}x${vh}" } else { "—" }
+        let pass_index = p.pass_index
+        let fbo_name = p.fbo_name
+        let pass_type = p.pass_type
+        let draw_count = p.draw_count
+        let triangles = gprof.report.format_num(p.triangles)
+        let vram = gprof.report.format_bytes(p.vram_bytes)
+        out.push_str("<tr><td>#${pass_index}</td><td><code>${fbo_name}</code></td><td><span class=\"badge-tag\">${pass_type}</span></td><td>${res_str}</td><td><strong>${draw_count}</strong></td><td>${triangles}</td><td>${vram}</td></tr>")
+    }
+    finish(out)
+}
+
+priv fn textures_rows_text(capture: gprof.model.ParsedCapture) -> str {
+    let out = std.bytes.Bytes.new()
+    let tex_len = capture.textures.len()
+    let tex_take = if tex_len > 50 { 50 } else { tex_len }
+    for t_idx in 0..tex_take {
+        let t = capture.textures[t_idx]
+        let unames = if t.uniform_names.len() == 0 {
+            "—"
+        } else {
+            let parts: Vec<str> = []
+            for u_idx in 0..t.uniform_names.len() {
+                parts.push(t.uniform_names[u_idx].clone())
+            }
+            std.text.join(parts, ", ")
+        }
+        let pot_badge = if t.is_pot {
+            "<span style='color:#10b981;'>POT</span>"
+        } else {
+            "<span style='color:#f59e0b;'>NPOT</span>"
+        }
+        let tid = t.id
+        let tw = t.width
+        let th = t.height
+        let tbytes = gprof.report.format_bytes(t.length)
+        let internal_format_name = t.internal_format_name
+        let type_name = t.type_name
+        let tdraws = t.draw_count
+        out.push_str("<tr><td>#${tid}</td><td>${tw}x${th}</td><td>${pot_badge}</td><td><strong>${tbytes}</strong></td><td>${internal_format_name}</td><td>${type_name}</td><td>${tdraws}</td><td><small>${unames}</small></td></tr>")
+    }
+    finish(out)
+}
+
+priv fn draws_rows_text(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    let hd_len = analysis.draws.heaviest_draws.len()
+    let hd_take = if hd_len > 30 { 30 } else { hd_len }
+    for d_idx in 0..hd_take {
+        let d = analysis.draws.heaviest_draws[d_idx]
+        let pos = pos_text(d.world_position)
+        let d_index = d.index
+        let d_triangles = gprof.report.format_num(d.triangles)
+        let d_shader = d.shader_name
+        let d_fbo = d.fbo_name
+        let d_vb = gprof.report.format_bytes(d.vertex_buffer_bytes)
+        out.push_str("<tr><td>#${d_index}</td><td><strong>${d_triangles}</strong></td><td><code>${d_shader}</code></td><td>${d_fbo}</td><td>${d_vb}</td><td>${pos}</td></tr>")
+    }
+    finish(out)
+}
+
+priv fn uniform_type_rows_text(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    for t_idx in 0..analysis.uniforms.redundant_by_type.len() {
+        let u = analysis.uniforms.redundant_by_type[t_idx]
+        let type_name = u.type_name
+        let total = gprof.report.format_num(u.total)
+        let redundant = gprof.report.format_num(u.redundant)
+        let pct = fmt1(u.redundant_pct)
+        let rbytes = gprof.report.format_bytes(u.redundant_bytes)
+        out.push_str("<tr><td><code>${type_name}</code></td><td>${total}</td><td><strong>${redundant}</strong></td><td>${pct}%</td><td>${rbytes}</td></tr>")
+    }
+    finish(out)
+}
+
+priv fn overdraw_rows_text(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    for p_idx in 0..analysis.overdraw.pass_overdraw.len() {
+        let p = analysis.overdraw.pass_overdraw[p_idx]
+        let pass_index = p.pass_index
+        let fbo_name = p.fbo_name
+        let rw = p.resolution.0
+        let rh = p.resolution.1
+        let draw_count = p.draw_count
+        let quad_draws = p.quad_draws
+        let blended_triangles = gprof.report.format_num(p.blended_triangles)
+        let shaded_pixels = gprof.report.format_num(p.estimated_shaded_pixels)
+        let multiplier = fmt1(p.estimated_fillrate_multiplier)
+        let fillrate_pressure = p.fillrate_pressure
+        out.push_str("<tr><td>#${pass_index}</td><td><code>${fbo_name}</code></td><td>${rw}x${rh}</td><td>${draw_count}</td><td>${quad_draws}</td><td>${blended_triangles}</td><td>${shaded_pixels}</td><td><strong>${multiplier}x</strong></td><td>${fillrate_pressure}</td></tr>")
+    }
+    finish(out)
+}
+
+priv fn scene_tree_rows_text(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    let node_len = analysis.tree.nodes.len()
+    let node_take = if node_len > 40 { 40 } else { node_len }
+    for n_idx in 0..node_take {
+        let node = analysis.tree.nodes[n_idx]
+        let pos_str = pos_text(node.world_position)
+        let pass_parts: Vec<str> = []
+        for p_idx in 0..node.passes_used.len() {
+            let p = node.passes_used[p_idx]
+            pass_parts.push("#${p}")
+        }
+        let passes_str = std.text.join(pass_parts, ", ")
+        let shader_parts: Vec<str> = []
+        for s_idx in 0..node.shaders.len() {
+            let s0 = std.text.replace(node.shaders[s_idx], "fragment:", "")
+            let s1 = std.text.replace(s0, "vertex:", "")
+            shader_parts.push(s1)
+        }
+        let shaders_str = std.text.join(shader_parts, ", ")
+        let node_id = node.id
+        let node_name = node.name
+        let category = node.category
+        let draw_count = node.draw_count
+        let total_triangles = gprof.report.format_num(node.total_triangles)
+        out.push_str("<tr><td>#${node_id}</td><td><strong>${node_name}</strong></td><td><span class=\"badge-tag\">${category}</span></td><td>${pos_str}</td><td>${draw_count}</td><td><strong>${total_triangles}</strong></td><td>${passes_str}</td><td><code>${shaders_str}</code></td></tr>")
+    }
+    finish(out)
+}
+
+priv fn overdraw_color_for(factor: f64) -> str {
+    if factor >= 3.5 {
+        "var(--danger)"
+    } else if factor >= 2.0 {
+        "var(--warning)"
+    } else {
+        "var(--success)"
+    }
+}
+
+pub fn generate_html_report(capture: gprof.model.ParsedCapture, analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let title = "gprof — WebGL Frame Profile Dashboard"
+
+    let renderer: str = if capture.context is .Some(c) {
+        if c.renderer is .Some(r) { r.clone() } else { "Unknown GPU" }
+    } else {
+        "Unknown GPU"
+    }
+    let version: u32 = if capture.context is .Some(c) {
+        if c.version is .Some(v) { v } else { 2 }
+    } else {
+        2
+    }
+    let version_str = "${version}"
+
+    let total_vram_bytes = capture.summary.total_texture_bytes + analysis.fbos.total_offscreen_vram_bytes + analysis.buffers.total_buffer_memory_bytes
+    let total_vram = gprof.report.format_bytes(total_vram_bytes)
+
+    // Lint cards + issue counters.
+    let lint_total = analysis.lint.total_issues
+    let critical_count = analysis.lint.critical_count
+    let high_count = analysis.lint.high_count
+    let lint_cards = lint_cards_text(analysis)
+
+    // Render passes rows.
+    let passes_rows = passes_rows_text(capture)
+
+    // Textures rows (first 50).
+    let textures_rows = textures_rows_text(capture)
+
+    // Heaviest draw rows (first 30).
+    let draws_rows = draws_rows_text(analysis)
+
+    // Uniform type rows.
+    let uniform_type_rows = uniform_type_rows_text(analysis)
+
+    // Overdraw rows.
+    let overdraw_rows = overdraw_rows_text(analysis)
+
+    // Scene tree rows (first 40).
+    let scene_tree_rows = scene_tree_rows_text(analysis)
+
+    // Header KPI values.
+    let total_cmd = gprof.report.format_num(capture.summary.total_commands)
+    let draw_calls = "${capture.summary.draw_calls}"
+    let opaque_draws = "${capture.summary.opaque_draws}"
+    let blended_draws = "${capture.summary.blended_draws}"
+    let triangles = gprof.report.format_num(capture.summary.triangles)
+    let points = gprof.report.format_num(capture.summary.points)
+
+    let overdraw_factor_value = analysis.overdraw.overdraw_factor
+    let overdraw_factor = fmt1(overdraw_factor_value)
+    let overdraw_color = overdraw_color_for(overdraw_factor_value)
+    let shaded_pixels = gprof.report.format_num(analysis.overdraw.total_shaded_pixels_estimate)
+    let bb_w = "${analysis.overdraw.backbuffer_resolution.0}"
+    let bb_h = "${analysis.overdraw.backbuffer_resolution.1}"
+    let quad_passes = "${analysis.overdraw.fullscreen_quad_passes}"
+
+    let uniform_calls = "${analysis.uniforms.total_calls}"
+    let uniform_red_calls = "${analysis.uniforms.redundant_calls}"
+    let uniform_red_pct = fmt1(analysis.uniforms.redundancy_pct)
+    let uniform_red_matrices = "${analysis.uniforms.redundant_matrix_calls}"
+    let avg_uniforms_per_draw = fmt1(analysis.uniforms.avg_uniforms_per_draw)
+
+    let scene_nodes_count = "${analysis.tree.total_nodes}"
+    let lint_issues = "${lint_total}"
+    let critical_issues = "${critical_count}"
+    let high_issues = "${high_count}"
+    let textures_count = "${capture.textures.len()}"
+
+    let total_switches = "${analysis.sorting.total_switches}"
+    let min_switches = "${analysis.sorting.min_possible_switches}"
+    let ping_pong = "${analysis.sorting.ping_pong_switches}"
+    let opaque_after_blend = "${analysis.sorting.total_opaque_after_blended}"
+    let sorting_efficiency = fmt1(analysis.sorting.overall_efficiency_pct)
+
+    let d = gprof.html.TemplateData {
+        title: title,
+        version: version_str,
+        renderer: renderer,
+        total_cmd: total_cmd,
+        total_vram: total_vram,
+        draw_calls: draw_calls,
+        opaque_draws: opaque_draws,
+        blended_draws: blended_draws,
+        triangles: triangles,
+        points: points,
+        overdraw_color: overdraw_color,
+        overdraw_factor: overdraw_factor,
+        shaded_pixels: shaded_pixels,
+        uniform_red_pct: uniform_red_pct,
+        uniform_red_calls: uniform_red_calls,
+        sorting_efficiency: sorting_efficiency,
+        ping_pong: ping_pong,
+        lint_issues: lint_issues,
+        critical_issues: critical_issues,
+        high_issues: high_issues,
+        scene_nodes_count: scene_nodes_count,
+        uniform_calls: uniform_calls,
+        textures_count: textures_count,
+        passes_rows: passes_rows,
+        scene_tree_rows: scene_tree_rows,
+        lint_cards: lint_cards,
+        overdraw_rows: overdraw_rows,
+        uniform_type_rows: uniform_type_rows,
+        total_switches: total_switches,
+        min_switches: min_switches,
+        opaque_after_blend: opaque_after_blend,
+        textures_rows: textures_rows,
+        draws_rows: draws_rows,
+        bb_w: bb_w,
+        bb_h: bb_h,
+        quad_passes: quad_passes,
+        uniform_red_matrices: uniform_red_matrices,
+        avg_uniforms_per_draw: avg_uniforms_per_draw,
+    }
+    gprof.html.html_template(d)
+}
+
+test "html: full report content and formatting" {
+    let capture = gprof.model.ParsedCapture.new()
+    let analysis = gprof.analysis.analyze(capture, 20)
+
+    // Capture header/passes/textures/summary used directly by the renderer.
+    let ctx = gprof.model.ContextInfo.new()
+    ctx.version = .Some(2)
+    ctx.renderer = .Some("Test GPU")
+    capture.context = .Some(ctx)
+
+    capture.summary.total_commands = 12345
+    capture.summary.total_texture_bytes = 1024
+    capture.summary.draw_calls = 7
+    capture.summary.opaque_draws = 5
+    capture.summary.blended_draws = 2
+    capture.summary.triangles = 1_234_567
+    capture.summary.points = 1000
+
+    let p1 = gprof.model.RenderPassItem.new()
+    p1.pass_index = 3
+    p1.fbo_name = "MainFBO"
+    p1.pass_type = "Scene"
+    p1.viewport_width = .Some(1920)
+    p1.viewport_height = .Some(1080)
+    p1.draw_count = 4
+    p1.triangles = 1234
+    p1.vram_bytes = 2048
+    capture.passes.push(p1)
+
+    let p2 = gprof.model.RenderPassItem.new()
+    p2.pass_index = 4
+    p2.fbo_name = "NoViewFBO"
+    p2.pass_type = "Post"
+    p2.draw_count = 1
+    p2.triangles = 0
+    p2.vram_bytes = 0
+    capture.passes.push(p2)
+
+    let t1 = gprof.model.TextureItem.new()
+    t1.id = 7
+    t1.width = 512
+    t1.height = 256
+    t1.is_pot = true
+    t1.length = 1_048_576
+    t1.internal_format_name = "RGBA"
+    t1.type_name = "UNSIGNED_BYTE"
+    t1.draw_count = 3
+    t1.uniform_names.push("uAlbedo")
+    t1.uniform_names.push("uRough")
+    capture.textures.push(t1)
+
+    let t2 = gprof.model.TextureItem.new()
+    t2.id = 8
+    t2.width = 100
+    t2.height = 50
+    t2.is_pot = false
+    t2.length = 128
+    t2.internal_format_name = "RGB"
+    t2.type_name = "UNSIGNED_BYTE"
+    t2.draw_count = 0
+    capture.textures.push(t2)
+
+    // Directly drive the analysis blocks the dashboard renders.
+    analysis.fbos.total_offscreen_vram_bytes = 512
+    analysis.buffers.total_buffer_memory_bytes = 0
+
+    let hd1 = gprof.analysis.draws.HeavyDrawCall.new()
+    hd1.index = 9
+    hd1.triangles = 123_456
+    hd1.shader_name = "pbr"
+    hd1.fbo_name = "MainFBO"
+    hd1.vertex_buffer_bytes = 1536
+    hd1.world_position = .Some([12.34, -5.67, 0.04])
+    analysis.draws.heaviest_draws.push(hd1)
+
+    let hd2 = gprof.analysis.draws.HeavyDrawCall.new()
+    hd2.index = 10
+    hd2.triangles = 7
+    hd2.shader_name = "glow"
+    hd2.fbo_name = "GlowFBO"
+    hd2.vertex_buffer_bytes = 0
+    hd2.world_position = .None
+    analysis.draws.heaviest_draws.push(hd2)
+
+    let ut = gprof.analysis.uniforms.UniformTypeStat.new()
+    ut.type_name = "uniformMatrix4fv"
+    ut.total = 1000
+    ut.redundant = 250
+    ut.redundant_pct = 25.0
+    ut.redundant_bytes = 2048
+    analysis.uniforms.redundant_by_type.push(ut)
+    analysis.uniforms.total_calls = 1000
+    analysis.uniforms.redundant_calls = 300
+    analysis.uniforms.redundancy_pct = 30.0
+    analysis.uniforms.redundant_matrix_calls = 12
+    analysis.uniforms.avg_uniforms_per_draw = 7.1
+
+    analysis.overdraw.overdraw_factor = 3.5
+    analysis.overdraw.backbuffer_resolution = (1920, 1080)
+    analysis.overdraw.total_shaded_pixels_estimate = 3_119_938_528
+    analysis.overdraw.fullscreen_quad_passes = 415
+    let od = gprof.analysis.overdraw.PassOverdrawItem.new()
+    od.pass_index = 5
+    od.fbo_name = "GlowFBO"
+    od.resolution = (1920, 1080)
+    od.draw_count = 10
+    od.quad_draws = 2
+    od.blended_triangles = 5000
+    od.estimated_shaded_pixels = 2_097_152
+    od.estimated_fillrate_multiplier = 2.5
+    od.fillrate_pressure = "High"
+    analysis.overdraw.pass_overdraw.push(od)
+
+    let node = gprof.analysis.scene_tree.SceneNodeItem.new()
+    node.id = 4
+    node.name = "MeshA"
+    node.category = "Static"
+    node.world_position = .Some([1.0, 2.0, 3.0])
+    node.draw_count = 7
+    node.total_triangles = 1500
+    node.passes_used.push(0)
+    node.passes_used.push(2)
+    node.shaders.push("vertex:pbr")
+    node.shaders.push("fragment:glow")
+    node.shaders.push("vertex:vertex:dual")
+    analysis.tree.nodes.push(node)
+    analysis.tree.total_nodes = 42
+
+    analysis.sorting.total_switches = 42
+    analysis.sorting.min_possible_switches = 10
+    analysis.sorting.ping_pong_switches = 5
+    analysis.sorting.total_opaque_after_blended = 3
+    analysis.sorting.overall_efficiency_pct = 60.7
+
+    let f1 = gprof.analysis.lint.LintRule.new()
+    f1.id = "BABYLON-001"
+    f1.severity = "MEDIUM"
+    f1.title = "Test title"
+    f1.impact = "Impact detail"
+    f1.description = "Long description"
+    f1.code_fix = "const x = 1;"
+    analysis.lint.rules.push(f1)
+
+    let f2 = gprof.analysis.lint.LintRule.new()
+    f2.id = "BABYLON-002"
+    f2.severity = "CRITICAL"
+    f2.title = "Critical title"
+    f2.impact = "Critical impact"
+    f2.description = "Critical description"
+    f2.code_fix = "fix2()"
+    analysis.lint.rules.push(f2)
+
+    let f3 = gprof.analysis.lint.LintRule.new()
+    f3.id = "BABYLON-003"
+    f3.severity = "HIGH"
+    f3.title = "High title"
+    f3.impact = "High impact"
+    f3.description = "High description"
+    f3.code_fix = "fix3()"
+    analysis.lint.rules.push(f3)
+    analysis.lint.total_issues = 3
+    analysis.lint.critical_count = 1
+    analysis.lint.high_count = 1
+
+    let html = generate_html_report(capture, analysis)
+
+    assert html.len() > 1000
+    assert !html.contains("$${")
+    assert html.starts_with("<!DOCTYPE html>\n<html lang=\"en\">")
+    assert html.ends_with("</body>\n</html>")
+
+    // Header / KPIs.
+    assert html.contains("<title>gprof — WebGL Frame Profile Dashboard</title>")
+    assert html.contains("WebGL 2 • Test GPU • Total Commands: 12,345")
+    assert html.contains("Total VRAM: 1.5 KB")
+    assert html.contains("<div class=\"kpi-value\">7</div>")
+    assert html.contains("5 opaque, 2 blended")
+    assert html.contains("<div class=\"kpi-value\">1,234,567</div>")
+    assert html.contains("1,000 particles / points")
+    assert html.contains("style=\"color:var(--danger);\">3.5x</div>")
+    assert html.contains("3,119,938,528 shaded pixels")
+    assert html.contains("<div class=\"kpi-value\" style=\"color:var(--warning);\">30.0%</div>")
+    assert html.contains("300 redundant uploads")
+    assert html.contains("<div class=\"kpi-value\">60.7%</div>")
+    assert html.contains("5 ping-pong switches")
+    assert html.contains("🔴 1 Critical, 🟠 1 High")
+
+    // Tabs.
+    assert html.contains("Scene Tree & Nodes (42)")
+    assert html.contains("Babylon.js Linter (3)")
+    assert html.contains("Uniforms (1000)")
+    assert html.contains("Textures & VRAM (2)")
+
+    // Pass rows.
+    assert html.contains("<tr><td>#3</td><td><code>MainFBO</code></td><td><span class=\"badge-tag\">Scene</span></td><td>1920x1080</td><td><strong>4</strong></td><td>1,234</td><td>2.0 KB</td></tr>")
+    assert html.contains("<tr><td>#4</td><td><code>NoViewFBO</code></td><td><span class=\"badge-tag\">Post</span></td><td>—</td><td><strong>1</strong></td><td>0</td><td>0 B</td></tr>")
+
+    // Texture rows (POT, uniforms joined; NPOT, em dash).
+    assert html.contains("<tr><td>#7</td><td>512x256</td><td><span style='color:#10b981;'>POT</span></td><td><strong>1.0 MB</strong></td><td>RGBA</td><td>UNSIGNED_BYTE</td><td>3</td><td><small>uAlbedo, uRough</small></td></tr>")
+    assert html.contains("<tr><td>#8</td><td>100x50</td><td><span style='color:#f59e0b;'>NPOT</span></td><td><strong>128 B</strong></td><td>RGB</td><td>UNSIGNED_BYTE</td><td>0</td><td><small>—</small></td></tr>")
+
+    // Draw rows (f32 position formatting, missing position).
+    assert html.contains("<tr><td>#9</td><td><strong>123,456</strong></td><td><code>pbr</code></td><td>MainFBO</td><td>1.5 KB</td><td>(12.3, -5.7, 0.0)</td></tr>")
+    assert html.contains("<tr><td>#10</td><td><strong>7</strong></td><td><code>glow</code></td><td>GlowFBO</td><td>0 B</td><td>—</td></tr>")
+
+    // Uniform / overdraw / scene tree rows.
+    assert html.contains("<tr><td><code>uniformMatrix4fv</code></td><td>1,000</td><td><strong>250</strong></td><td>25.0%</td><td>2.0 KB</td></tr>")
+    assert html.contains("<tr><td>#5</td><td><code>GlowFBO</code></td><td>1920x1080</td><td>10</td><td>2</td><td>5,000</td><td>2,097,152</td><td><strong>2.5x</strong></td><td>High</td></tr>")
+    assert html.contains("<tr><td>#4</td><td><strong>MeshA</strong></td><td><span class=\"badge-tag\">Static</span></td><td>(1.0, 2.0, 3.0)</td><td>7</td><td><strong>1,500</strong></td><td>#0, #2</td><td><code>pbr, glow, dual</code></td></tr>")
+
+    // Section headers from the Rust template.
+    assert html.contains("Render Passes Sequence")
+    assert html.contains("Reconstructed Scene Tree & Object Hierarchy")
+    assert html.contains("Babylon.js Code Optimization Rules & Fixes")
+    assert html.contains("Screen-Space Overdraw & Fillrate Analysis")
+    assert html.contains("Uniforms Overhead & Redundancy Audit")
+    assert html.contains("Material & Shader Sorting Efficiency")
+    assert html.contains("Textures VRAM Footprint")
+    assert html.contains("Top Heaviest Draw Calls (By Triangles)")
+
+    // Sorting / overdraw / uniforms summary blocks.
+    assert html.contains("<strong>Shader Switches:</strong> 42 (Min: 10)")
+    assert html.contains("<strong>Ping-Pong Switches (A->B->A):</strong> <span style=\"color:var(--warning); font-weight:700;\">5</span>")
+    assert html.contains("<strong>Opaque After Blend:</strong> <span style=\"color:var(--danger); font-weight:700;\">3</span>")
+    assert html.contains("<strong>Sorting Efficiency:</strong> <strong>60.7%</strong>")
+    assert html.contains("<strong>Overdraw Factor:</strong> <span style=\"color:var(--danger); font-weight:700;\">3.5x</span>")
+    assert html.contains("<strong>Target Resolution:</strong> 1920x1080")
+    assert html.contains("<strong>Full-screen Quads:</strong> 415")
+    assert html.contains("<strong>Blended Draws:</strong> 2")
+    assert html.contains("<strong>Total Uniform Calls:</strong> 1000")
+    assert html.contains("<strong>Redundant Calls:</strong> <span style=\"color:var(--warning); font-weight:700;\">300 (30.0%)</span>")
+    assert html.contains("<strong>Redundant Matrices:</strong> 12")
+    assert html.contains("<strong>Avg per Draw:</strong> 7.1")
+
+    // Lint cards: colors, severity, id/title, impact/fix, consecutive cards.
+    assert html.contains("border-left: 4px solid #eab308; background: rgba(234, 179, 8, 0.15); margin-bottom: 16px;")
+    assert html.contains("<h3 style=\"margin:0;\">🟡 [BABYLON-001] Test title</h3>")
+    assert html.contains("<span class=\"badge\" style=\"background:#eab308;\">MEDIUM</span>")
+    assert html.contains("<p style=\"margin:8px 0; color:#cbd5e1;\"><strong>Impact:</strong> Impact detail</p>")
+    assert html.contains("<p style=\"margin:8px 0; color:#94a3b8;\">Long description</p>")
+    assert html.contains("<pre><code>const x = 1;</code></pre>")
+    assert html.contains("border-left: 4px solid #ef4444; background: rgba(239, 68, 68, 0.15); margin-bottom: 16px;")
+    assert html.contains("🔴 [BABYLON-002] Critical title")
+    assert html.contains("border-left: 4px solid #f97316; background: rgba(249, 115, 22, 0.15); margin-bottom: 16px;")
+    assert html.contains("🟠 [BABYLON-003] High title")
+    assert html.contains("</div><div class=\"card\" style=\"border-left: 4px solid #ef4444;")
+}
+
+test "html: defaults and empty sections" {
+    let capture = gprof.model.ParsedCapture.new()
+    let analysis = gprof.analysis.analyze(capture, 20)
+    let html = generate_html_report(capture, analysis)
+    assert html.contains("WebGL 2 • Unknown GPU • Total Commands: 0")
+    assert html.contains("<div class=\"kpi-value\">0</div>")
+    assert html.contains("Total VRAM: 0 B")
+    assert html.contains("Babylon.js Linter (0)")
+    assert html.contains("<strong>Sorting Efficiency:</strong> <strong>100.0%</strong>")
+    assert html.contains("style=\"color:var(--success);\">0.0x</div>")
+}

@@ -1,0 +1,60 @@
+namespace gprof.reader
+
+// Bounded-window byte sources for frame captures.
+// The capture is never held whole in memory: both plain `.json` and `.json.gz`
+// are consumed through a sliding window, so RSS stays at window + parsed model.
+
+/// Decompressed bytes appended per fill step.
+pub const CHUNK: u64 = 8 * 1024 * 1024
+/// Compressed bytes read from disk per fill step.
+pub const IN_CHUNK: u64 = 4 * 1024 * 1024
+/// Window prefix that may be dropped once parsing has moved past it.
+pub const COMPACT_AT: u64 = 4 * 1024 * 1024
+
+pub fn skip_ws(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() && (b[i] == ' ' || b[i] == '\n' || b[i] == '\t' || b[i] == '\r') {
+        i += 1
+    }
+    i
+}
+
+/// True when the first two bytes are the gzip magic.
+pub fn looks_gzip(head: [u8]) -> bool {
+    head.len() >= 2 && head[0] == 0x1f && head[1] == 0x8b
+}
+
+/// Reads the first `len` bytes of the file open as `fd`.
+pub fn read_head(fd: std.os.Fd, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.with_capacity(len)
+    let _got = std.sys.Fs.read_at(fd, 0, len, mut b)?
+    b
+}
+
+/// Appends up to `len` bytes of the file at `at` to `win`; returns how many landed.
+pub fn fill_plain(fd: std.os.Fd, at: u64, len: u64, mut win: Vec<u8>, mut scratch: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    scratch.clear()
+    let got = std.sys.Fs.read_at(fd, at, len, mut scratch)?
+    win.push_bytes(scratch.view_of())
+    got
+}
+
+/// Progress of one window scan: how far parsing got before the window ran out.
+pub struct Prog {
+    /// Window offset just past the last fully consumed item.
+    pub next: u64 = 0
+    /// Items consumed by this scan.
+    pub items: u64 = 0
+    /// The scan consumed the whole value it was given.
+    pub done: bool = false
+    /// The scan was inside the `commands` array when it ran out of window.
+    pub in_commands: bool = false
+    /// An array-mode scan reached the closing bracket.
+    pub array_ended: bool = false
+    /// At least one item was consumed by this scan.
+    pub consumed: bool = false
+}
+
+pub fn Prog.new(start: u64) -> Prog {
+    Prog { next: start }
+}

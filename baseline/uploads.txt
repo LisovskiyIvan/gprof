@@ -1,0 +1,50 @@
+# Dynamic Texture Uploads
+
+- Total per-frame uploads: **44**
+
+| # | Command | Target | Dimensions | Stack Trace |
+|---|---|---|---|---|
+| 1 | texImage2D | 3553 | 8192x8192 | `ProceduralTexture._update (babylon.js:10) → Scene._renderForCamera (babylon.js:11)` |
+| 2 | texImage2D | 3553 | 4096x4096 | `ProceduralTexture._update (babylon.js:10) → Scene._renderForCamera (babylon.js:11)` |
+| 3 | texImage2D | 3553 | 4096x4096 | `ProceduralTexture._update (babylon.js:10) → Scene._renderForCamera (babylon.js:11)` |
+| 4 | texImage2D | 3553 | 2048x2048 | `ProceduralTexture._update (babylon.js:10) → Scene._renderForCamera (babylon.js:11)` |
+| 5 | texImage2D | 3553 | 2048x2048 | `Engine._loadTexture (babylon.js:40)` |
+| 6 | texImage2D | 3553 | 2048x2048 | `Engine._loadTexture (babylon.js:40)` |
+| 7 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 8 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 9 | texImage2D | 3553 | 512x512 | `Engine._loadTexture (babylon.js:40)` |
+| 10 | texImage2D | 3553 | 256x256 | `Engine._loadTexture (babylon.js:40)` |
+| 11 | texImage2D | 3553 | 256x256 | `Engine._loadTexture (babylon.js:40)` |
+| 12 | texImage2D | 3553 | 1536x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 13 | texImage2D | 3553 | 1000x700 | `Engine._loadTexture (babylon.js:40)` |
+| 14 | texImage2D | 3553 | 300x180 | `Engine._loadTexture (babylon.js:40)` |
+| 15 | texImage2D | 3553 | 600x600 | `Engine._loadTexture (babylon.js:40)` |
+| 16 | texImage2D | 3553 | 2048x2048 | `Engine._loadTexture (babylon.js:40)` |
+| 17 | texImage2D | 3553 | 4096x4096 | `Engine._loadTexture (babylon.js:40)` |
+| 18 | texImage2D | 3553 | 2048x2048 | `Engine._loadTexture (babylon.js:40)` |
+| 19 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 20 | texImage2D | 3553 | 4096x4096 | `Engine._loadTexture (babylon.js:40)` |
+| 21 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 22 | texImage2D | 3553 | 512x512 | `Engine._loadTexture (babylon.js:40)` |
+| 23 | texImage2D | 3553 | 2048x2048 | `Engine._loadTexture (babylon.js:40)` |
+| 24 | texImage2D | 3553 | 2048x2048 | `Engine._loadTexture (babylon.js:40)` |
+| 25 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 26 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 27 | texImage2D | 3553 | 512x512 | `Engine._loadTexture (babylon.js:40)` |
+| 28 | texImage2D | 3553 | 1x16384 | `Engine._loadTexture (babylon.js:40)` |
+| 29 | texImage2D | 3553 | 16384x1 | `Engine._loadTexture (babylon.js:40)` |
+| 30 | texImage2D | 3553 | 1x4096 | `Engine._loadTexture (babylon.js:40)` |
+| 31 | texImage2D | 3553 | 1x256 | `Engine._loadTexture (babylon.js:40)` |
+| 32 | texImage2D | 3553 | 256x256 | `Engine._loadTexture (babylon.js:40)` |
+| 33 | texImage2D | 3553 | 1920x1080 | `Engine._loadTexture (babylon.js:40)` |
+| 34 | texImage2D | 3553 | 1920x1080 | `Engine._loadTexture (babylon.js:40)` |
+| 35 | texImage2D | 3553 | 960x540 | `Engine._loadTexture (babylon.js:40)` |
+| 36 | texImage2D | 3553 | 1920x1080 | `Engine._loadTexture (babylon.js:40)` |
+| 37 | texImage2D | 3553 | 512x512 | `Engine._loadTexture (babylon.js:40)` |
+| 38 | texImage2D | 3553 | 1024x1024 | `Engine._loadTexture (babylon.js:40)` |
+| 39 | texImage2D | 3553 | 256x256 | `Engine._loadTexture (babylon.js:40)` |
+| 40 | texImage2D | 3553 | 2048x1000 | `Engine._loadTexture (babylon.js:40)` |
+| 41 | texImage2D | 3553 | 3840x2160 | `Engine._loadTexture (babylon.js:40)` |
+| 42 | texImage2D | 3553 | 8192x4096 | `Engine._loadTexture (babylon.js:40)` |
+| 43 | texSubImage2D | 3553 | 0x1 | `ProceduralTexture._update (babylon.js:10) → Scene._renderForCamera (babylon.js:11)` |
+| 44 | texSubImage2D | 3553 | 0x1 | `ProceduralTexture._update (babylon.js:10) → Scene._renderForCamera (babylon.js:11)` |

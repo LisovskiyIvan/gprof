@@ -1,0 +1,64 @@
+namespace gprof.analysis
+
+// Aggregate of every analysis module, mirroring `analysis/mod.rs`.
+
+@derive(std.Json)
+pub struct ComprehensiveAnalysis {
+    pub textures: gprof.analysis.textures.TextureAnalysisResult
+    pub glow: gprof.analysis.glow.GlowAuditResult
+    pub draws: gprof.analysis.draws.DrawsAnalysisResult
+    pub passes: gprof.analysis.passes.PassesAnalysisResult
+    pub shaders: gprof.analysis.shaders.ShadersAnalysisResult
+    pub particles: gprof.analysis.particles.ParticlesAnalysisResult
+    pub uploads: gprof.analysis.uploads.UploadsAnalysisResult
+    pub instancing: gprof.analysis.instancing.InstancingAnalysisResult
+    pub states: gprof.analysis.states.StateAnalysis
+    pub buffers: gprof.analysis.buffers.BufferAnalysis
+    pub compression: gprof.analysis.compression.CompressionAnalysis
+    pub fbos: gprof.analysis.fbo.FboAnalysis
+    pub sorting: gprof.analysis.sorting.SortingAnalysis
+    pub uniforms: gprof.analysis.uniforms.UniformStats
+    pub overdraw: gprof.analysis.overdraw.OverdrawAnalysisResult
+    pub tree: gprof.analysis.scene_tree.SceneTreeAnalysisResult
+    pub lint: gprof.analysis.lint.LintReport
+}
+
+/// Runs every analysis over a parsed capture; `top_draws` bounds the heaviest-draw lists.
+pub fn analyze(capture: gprof.model.ParsedCapture, top_draws: u64) -> ComprehensiveAnalysis {
+    let partial = ComprehensiveAnalysis {
+        textures: gprof.analysis.textures.analyze_textures(capture.textures),
+        glow: gprof.analysis.glow.audit_glow_layer(capture.draws),
+        draws: gprof.analysis.draws.analyze_draws(capture.draws, top_draws),
+        passes: gprof.analysis.passes.analyze_passes(capture.passes),
+        shaders: gprof.analysis.shaders.analyze_shaders(capture.programs, capture.summary.use_program_calls, capture.summary.redundant_use_program),
+        particles: gprof.analysis.particles.analyze_particles(capture.particles),
+        uploads: gprof.analysis.uploads.analyze_uploads(capture.uploads),
+        instancing: gprof.analysis.instancing.analyze_instancing(capture.draws),
+        states: gprof.analysis.states.analyze(capture),
+        buffers: gprof.analysis.buffers.analyze(capture),
+        compression: gprof.analysis.compression.analyze_compression(capture.textures),
+        fbos: gprof.analysis.fbo.analyze_fbos(capture.passes),
+        sorting: gprof.analysis.sorting.analyze_sorting(capture),
+        uniforms: gprof.analysis.uniforms.analyze_uniforms(capture),
+        overdraw: gprof.analysis.overdraw.analyze_overdraw(capture),
+        tree: gprof.analysis.scene_tree.analyze_scene_tree(capture),
+        lint: gprof.analysis.lint.LintReport.new(),
+    }
+    let lint = gprof.analysis.lint.run_linter(capture, partial)
+    partial.lint = lint
+    partial
+}
+
+test "json: ComprehensiveAnalysis field order and empty values" {
+    let a = gprof.analysis.analyze(gprof.model.ParsedCapture.new(), 20)
+    let s = std.json.encode(a)
+    assert s.starts_with("{\"textures\":{\"total_count\":0,\"total_bytes\":0,\"buckets\":[],\"warnings\":[],")
+    assert s.contains(",\"glow\":{\"total_draws\":0,")
+    assert s.contains(",\"draws\":{\"total_draws\":0,\"total_triangles\":0,\"total_points\":0,\"heaviest_draws\":[]}")
+    assert s.contains(",\"passes\":{\"total_passes\":0,\"passes\":[]}")
+    assert s.contains(",\"particles\":{\"systems_count\":0,\"total_particles\":0,\"total_quad_triangles\":0,\"systems\":[],\"warning\":null}")
+    assert s.contains(",\"uploads\":{\"total_uploads\":0,\"uploads\":[],\"warning\":null}")
+    assert s.contains(",\"fbos\":{\"total_fbos_count\":0,\"total_offscreen_vram_bytes\":0,\"backbuffer_resolution\":null,\"fbos\":[],\"warnings\":[]}")
+    assert s.contains(",\"overdraw\":{\"total_screen_pixels\":2073600,\"backbuffer_resolution\":[1920,1080],")
+    assert s.ends_with(",\"lint\":{\"total_issues\":0,\"critical_count\":0,\"high_count\":0,\"medium_count\":0,\"low_count\":0,\"rules\":[]}}")
+}

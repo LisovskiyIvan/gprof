@@ -1,0 +1,118 @@
+namespace gprof.analysis.uploads
+
+@derive(std.Json)
+pub struct UploadsAnalysisResult {
+    pub total_uploads: u64 = 0
+    pub uploads: Vec<gprof.model.DynamicUploadItem> = []
+    pub warning: Option<str> = .None
+}
+
+pub fn UploadsAnalysisResult.new() -> UploadsAnalysisResult { UploadsAnalysisResult {} }
+
+priv fn copy_upload(u: gprof.model.DynamicUploadItem) -> gprof.model.DynamicUploadItem {
+    let stack: Vec<str> = []
+    for s in u.stack_trace {
+        stack.push(s.clone())
+    }
+    gprof.model.DynamicUploadItem {
+        command_index: u.command_index,
+        name: u.name.clone(),
+        target: u.target,
+        width: u.width,
+        height: u.height,
+        format: u.format,
+        tex_type: u.tex_type,
+        stack_trace: stack,
+    }
+}
+
+pub fn analyze_uploads(uploads: [gprof.model.DynamicUploadItem]) -> UploadsAnalysisResult {
+    let total_uploads = uploads.len()
+    let tex_image_calls: u64 = 0
+    let first_st = ""
+    let have_st = false
+
+    for u in uploads {
+        if u.name == "texImage2D" {
+            tex_image_calls += 1
+        }
+        if !have_st && !u.stack_trace.is_empty() {
+            first_st = u.stack_trace[0].clone()
+            have_st = true
+        }
+    }
+
+    let warning: Option<str> = .None
+    if tex_image_calls > 0 {
+        warning = .Some("PER-FRAME TEXTURE ALLOCATION: ${tex_image_calls} `texImage2D` call(s) executed per frame. `texImage2D` reallocates texture storage on the GPU. Switch to `texSubImage2D` or uniform arrays. Top stack: ${first_st}")
+    }
+
+    let copies: Vec<gprof.model.DynamicUploadItem> = []
+    for u in uploads {
+        copies.push(copy_upload(u))
+    }
+
+    UploadsAnalysisResult {
+        total_uploads,
+        uploads: copies,
+        warning,
+    }
+}
+
+test "uploads: empty input" {
+    let uploads: Vec<gprof.model.DynamicUploadItem> = []
+    let r = analyze_uploads(uploads)
+    assert r.total_uploads == 0
+    assert r.uploads.len() == 0
+    assert r.warning is .None
+}
+
+test "uploads: one texImage2D" {
+    let uploads: Vec<gprof.model.DynamicUploadItem> = [
+        gprof.model.DynamicUploadItem {
+            command_index: 3,
+            name: "texImage2D",
+            target: 3553,
+            width: 256,
+            height: 256,
+            format: 6408,
+            tex_type: 5121,
+            stack_trace: ["foo()"],
+        },
+    ]
+    let r = analyze_uploads(uploads)
+    assert r.total_uploads == 1
+    assert r.uploads.len() == 1
+    assert r.uploads[0].command_index == 3
+    assert r.uploads[0].name == "texImage2D"
+    assert r.uploads[0].tex_type == 5121
+    assert r.uploads[0].stack_trace.len() == 1
+    assert r.warning == .Some("PER-FRAME TEXTURE ALLOCATION: 1 `texImage2D` call(s) executed per frame. `texImage2D` reallocates texture storage on the GPU. Switch to `texSubImage2D` or uniform arrays. Top stack: foo()")
+}
+
+test "uploads: realistic multiple uploads" {
+    let uploads: Vec<gprof.model.DynamicUploadItem> = [
+        gprof.model.DynamicUploadItem {
+            command_index: 1,
+            name: "texSubImage2D",
+            stack_trace: ["a()", "b()"],
+        },
+        gprof.model.DynamicUploadItem {
+            command_index: 2,
+            name: "texImage2D",
+            stack_trace: ["foo()", "bar()"],
+        },
+        gprof.model.DynamicUploadItem {
+            command_index: 5,
+            name: "texImage2D",
+            stack_trace: [],
+        },
+    ]
+    let r = analyze_uploads(uploads)
+    assert r.total_uploads == 3
+    assert r.uploads.len() == 3
+    assert r.uploads[0].stack_trace.len() == 2
+    assert r.uploads[1].stack_trace[1] == "bar()"
+    assert r.uploads[2].name == "texImage2D"
+    assert r.warning == .Some("PER-FRAME TEXTURE ALLOCATION: 2 `texImage2D` call(s) executed per frame. `texImage2D` reallocates texture storage on the GPU. Switch to `texSubImage2D` or uniform arrays. Top stack: a()")
+}

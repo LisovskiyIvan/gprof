@@ -1,0 +1,19 @@
+# WebGL State Thrashing & Redundancy Audit
+
+- Total WebGL State Calls: **46,083**
+- Total Redundant Calls: **18,351** (**39.8%** redundant)
+- Draw Call Modes: **6146** opaque, **1595** blended (alpha)
+
+## State Changes Breakdown
+
+| WebGL State Call | Total Calls | Redundant Calls | Redundant % |
+|---|---|---|---|
+| `depthMask` | 7009 | **6803** | **97.1%** |
+| `enable/disable (BLEND)` | 5976 | **4244** | **71.0%** |
+| `enable/disable (DEPTH_TEST)` | 107 | **105** | **98.1%** |
+| `enable/disable (CULL_FACE)` | 313 | **104** | **33.2%** |
+| `colorMask` | 1580 | **1580** | **100.0%** |
+| `useProgram` | 7742 | **2458** | **31.7%** |
+| `bindTexture` | 15725 | **1721** | **10.9%** |
+| `bindFramebuffer` | 1037 | **1** | **0.1%** |
+| `bindVertexArray` | 6594 | **1335** | **20.2%** |

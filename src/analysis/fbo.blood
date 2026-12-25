@@ -1,0 +1,327 @@
+namespace gprof.analysis.fbo
+
+// Port of `crates/gprof-core/src/analysis/fbo.rs`.
+// Field and function names are kept 1:1 with the Rust module.
+
+@derive(std.Json)
+pub struct FboSummaryItem {
+    pub fbo_name: str = ""
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub dimension_source: str = ""
+    pub vram_bytes: u64 = 0
+    pub pass_count: u64 = 0
+    pub draw_count: u64 = 0
+    pub triangles: u64 = 0
+    pub pass_types: Vec<str> = []
+    pub is_oversized: bool = false
+}
+
+pub fn FboSummaryItem.new() -> FboSummaryItem { FboSummaryItem {} }
+
+pub struct FboAnalysis {
+    pub total_fbos_count: u64 = 0
+    pub total_offscreen_vram_bytes: u64 = 0
+    pub backbuffer_resolution: Option<(u32, u32)> = .None
+    pub fbos: Vec<FboSummaryItem> = []
+    pub warnings: Vec<str> = []
+}
+
+pub fn FboAnalysis.new() -> FboAnalysis { FboAnalysis {} }
+
+impl std.Json for FboAnalysis {
+    fn to_json(x: FboAnalysis, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"total_fbos_count\":")
+        std.Json.to_json(x.total_fbos_count, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"total_offscreen_vram_bytes\":")
+        std.Json.to_json(x.total_offscreen_vram_bytes, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"backbuffer_resolution\":")
+        gprof.model.put_opt_u32_pair(x.backbuffer_resolution, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"fbos\":")
+        std.Json.to_json(x.fbos, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"warnings\":")
+        std.Json.to_json(x.warnings, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(_bytes: [u8], mut at: u64) -> FboAnalysis fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "FboAnalysis", found: .Open }
+    }
+    fn from_json_at(_bytes: [u8], mut at: u64, _depth: u64) -> FboAnalysis fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "FboAnalysis", found: .Open }
+    }
+    fn absent() -> FboAnalysis fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "FboAnalysis", found: .Open }
+    }
+}
+
+priv fn has_postprocess_type(types: [str]) -> bool {
+    for t in types {
+        if t.contains("Glow") || t.contains("Blur") || t.contains("Bloom") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn default_backbuffer_viewport(passes: [gprof.model.RenderPassItem]) -> Option<(u32, u32)> {
+    for p in passes {
+        if p.fbo_name.contains("Default") || p.fbo_name.contains("Backbuffer") {
+            if p.viewport_width is .Some(w) {
+                if p.viewport_height is .Some(h) {
+                    if w > 0 && h > 0 {
+                        return .Some((w, h))
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn detect_backbuffer_res(passes: [gprof.model.RenderPassItem]) -> Option<(u32, u32)> {
+    // 1. Look for drawing_buffer from canvas/passes
+    for p in passes {
+        if p.drawing_buffer.0 > 0 && p.drawing_buffer.1 > 0 {
+            return .Some(p.drawing_buffer)
+        }
+    }
+
+    // 2. Fallback to default backbuffer viewport
+    default_backbuffer_viewport(passes)
+}
+
+priv fn pass_dimensions(p: gprof.model.RenderPassItem, is_backbuffer: bool) -> (u32, u32, str) {
+    let viewport: Option<(u32, u32)> = match (p.viewport_width, p.viewport_height) {
+        (.Some(w), .Some(h)) => .Some((w, h))
+        _ => .None
+    }
+
+    if is_backbuffer && p.drawing_buffer.0 > 0 && p.drawing_buffer.1 > 0 {
+        (p.drawing_buffer.0, p.drawing_buffer.1, "canvas.drawingBuffer")
+    } else if viewport is .Some(vp) {
+        (vp.0, vp.1, "gl.viewport")
+    } else if p.drawing_buffer.0 > 0 && p.drawing_buffer.1 > 0 {
+        (p.drawing_buffer.0, p.drawing_buffer.1, "canvas.drawingBuffer")
+    } else {
+        (0, 0, "Unknown")
+    }
+}
+
+priv fn add_pass_to_fbos(
+    mut fbos: Vec<FboSummaryItem>,
+    mut map: Map<str, u64>,
+    p: gprof.model.RenderPassItem,
+    p_w: u32,
+    p_h: u32,
+    p_source: str,
+) {
+    if map.lookup_str(p.fbo_name) is .Some(idx) {
+        if fbos[idx].width == 0 && p_w > 0 {
+            fbos[idx].width = p_w
+            fbos[idx].height = p_h
+            fbos[idx].dimension_source = p_source.clone()
+            fbos[idx].vram_bytes = p.vram_bytes
+        }
+
+        fbos[idx].pass_count += 1
+        fbos[idx].draw_count += p.draw_count
+        fbos[idx].triangles += p.triangles
+        if !fbos[idx].pass_types.contains(p.pass_type) {
+            fbos[idx].pass_types.push(p.pass_type.clone())
+        }
+    } else {
+        let idx = fbos.len()
+        fbos.push(FboSummaryItem {
+            fbo_name: p.fbo_name.clone(),
+            width: p_w,
+            height: p_h,
+            dimension_source: p_source.clone(),
+            vram_bytes: p.vram_bytes,
+            pass_count: 1,
+            draw_count: p.draw_count,
+            triangles: p.triangles,
+            pass_types: [p.pass_type.clone()],
+            is_oversized: false,
+        })
+        map.insert(p.fbo_name.clone(), idx)
+    }
+}
+
+// Rust iterates `FxHashMap<String, FboSummaryItem>` in hash-table order; Blood's `Map`
+// keeps insertion order, so reorder by the key hashes before the stable VRAM sort.
+priv fn reorder_fbos(fbos: Vec<FboSummaryItem>) -> Vec<FboSummaryItem> {
+    let fbo_hashes: Vec<u64> = []
+    for f in fbos {
+        let h = gprof.hash_order.Fx.new()
+        let h = gprof.hash_order.Fx.write_str(mut h, f.fbo_name)
+        fbo_hashes.push(gprof.hash_order.Fx.finish(h))
+    }
+    let fbo_order = gprof.hash_order.order_hashes(fbo_hashes)
+    let ordered_fbos: Vec<FboSummaryItem> = []
+    for oi in fbo_order {
+        ordered_fbos.push(fbos[oi].clone())
+    }
+    ordered_fbos.sort_by { a, b => b.vram_bytes.cmp(a.vram_bytes) }
+    ordered_fbos
+}
+
+priv fn apply_fbo_warnings(
+    mut fbos: Vec<FboSummaryItem>,
+    backbuffer_res: Option<(u32, u32)>,
+) -> (u64, Vec<str>) {
+    let total_offscreen_vram: u64 = 0
+    let warnings: Vec<str> = []
+
+    for f in mut fbos {
+        let is_backbuffer = f.fbo_name.contains("Default") || f.fbo_name.contains("Backbuffer")
+        if !is_backbuffer {
+            total_offscreen_vram += f.vram_bytes
+
+            if backbuffer_res is .Some(res) {
+                let bw = res.0
+                let bh = res.1
+                let is_postprocess = has_postprocess_type(f.pass_types)
+                if is_postprocess && f.width >= bw && f.height >= bh && bw > 0 {
+                    f.is_oversized = true
+                    let msg = "[Hypothesis / Candidate] Post-process FBO '${f.fbo_name}' (${f.width}x${f.height}, source: ${f.dimension_source}) matches canvas resolution (${bw}x${bh}). Downscaling blur/glow passes to half-resolution (0.5x) is a candidate optimization to reduce fillrate."
+                    warnings.push(msg)
+                }
+            }
+        }
+    }
+
+    (total_offscreen_vram, warnings)
+}
+
+pub fn analyze_fbos(passes: [gprof.model.RenderPassItem]) -> FboAnalysis {
+    let backbuffer_res = detect_backbuffer_res(passes)
+
+    let fbos: Vec<FboSummaryItem> = []
+    let map: Map<str, u64> = Map.new<str, u64>()
+
+    for p in passes {
+        let is_backbuffer = p.fbo_name.contains("Default") || p.fbo_name.contains("Backbuffer")
+        let dims = pass_dimensions(p, is_backbuffer)
+        add_pass_to_fbos(mut fbos, mut map, p, dims.0, dims.1, dims.2)
+    }
+
+    let fbos = reorder_fbos(fbos)
+    let (total_offscreen_vram, warnings) = apply_fbo_warnings(mut fbos, backbuffer_res)
+
+    FboAnalysis {
+        total_fbos_count: fbos.len(),
+        total_offscreen_vram_bytes: total_offscreen_vram,
+        backbuffer_resolution: backbuffer_res,
+        fbos,
+        warnings,
+    }
+}
+
+priv fn test_pass(index: u64, fbo: str, pass_type: str, draws: u64, triangles: u64) -> gprof.model.RenderPassItem {
+    let p = gprof.model.RenderPassItem.new()
+    p.pass_index = index
+    p.fbo_name = fbo.clone()
+    p.pass_type = pass_type.clone()
+    p.draw_count = draws
+    p.triangles = triangles
+    p
+}
+
+test "fbo: empty input" {
+    let ps: Vec<gprof.model.RenderPassItem> = []
+    let r = analyze_fbos(ps)
+    assert r.total_fbos_count == 0
+    assert r.total_offscreen_vram_bytes == 0
+    assert r.backbuffer_resolution is .None
+    assert r.fbos.len() == 0
+    assert r.warnings.len() == 0
+}
+
+test "fbo: one default pass" {
+    let p = test_pass(0, "DefaultFBO", "Main", 3, 300)
+    p.drawing_buffer = (1920, 1080)
+    p.vram_bytes = 0
+    let ps: Vec<gprof.model.RenderPassItem> = [p]
+    let r = analyze_fbos(ps)
+    assert r.total_fbos_count == 1
+    assert r.total_offscreen_vram_bytes == 0
+    let res = match r.backbuffer_resolution {
+        .Some(v) => v
+        .None => (0u32, 0u32)
+    }
+    assert res.0 == 1920u32 && res.1 == 1080u32
+    assert r.fbos[0].fbo_name == "DefaultFBO"
+    assert r.fbos[0].width == 1920u32 && r.fbos[0].height == 1080u32
+    assert r.fbos[0].dimension_source == "canvas.drawingBuffer"
+    assert r.fbos[0].pass_count == 1
+    assert r.fbos[0].draw_count == 3
+    assert r.fbos[0].triangles == 300
+    assert r.fbos[0].pass_types.len() == 1
+    assert !r.fbos[0].is_oversized
+    assert r.warnings.len() == 0
+}
+
+test "fbo: realistic postprocess oversized warning and aggregation" {
+    let ps: Vec<gprof.model.RenderPassItem> = []
+
+    let main = test_pass(0, "Default", "Main", 10, 5000)
+    main.drawing_buffer = (1920, 1080)
+    ps.push(main)
+
+    let glow1 = test_pass(1, "GlowFBO", "Glow", 2, 1000)
+    glow1.viewport_width = .Some(1920)
+    glow1.viewport_height = .Some(1080)
+    glow1.vram_bytes = 8_294_400
+    ps.push(glow1)
+
+    let glow2 = test_pass(2, "GlowFBO", "Blur", 1, 500)
+    glow2.viewport_width = .Some(1920)
+    glow2.viewport_height = .Some(1080)
+    glow2.vram_bytes = 8_294_400
+    ps.push(glow2)
+
+    let blur = test_pass(3, "HalfBlur", "Blur", 1, 200)
+    blur.viewport_width = .Some(960)
+    blur.viewport_height = .Some(540)
+    blur.vram_bytes = 2_073_600
+    ps.push(blur)
+
+    let r = analyze_fbos(ps)
+    assert r.total_fbos_count == 3
+    assert r.total_offscreen_vram_bytes == 8_294_400 + 2_073_600
+    assert r.fbos[0].fbo_name == "GlowFBO"
+    assert r.fbos[0].vram_bytes == 8_294_400
+    assert r.fbos[0].pass_count == 2
+    assert r.fbos[0].draw_count == 3
+    assert r.fbos[0].triangles == 1500
+    assert r.fbos[0].pass_types.len() == 2
+    assert r.fbos[0].pass_types[0] == "Glow"
+    assert r.fbos[0].pass_types[1] == "Blur"
+    assert r.fbos[0].width == 1920u32
+    assert r.fbos[0].height == 1080u32
+    assert r.fbos[0].dimension_source == "gl.viewport"
+    assert r.fbos[0].is_oversized
+    assert r.fbos[1].fbo_name == "HalfBlur"
+    assert !r.fbos[1].is_oversized
+    assert r.warnings.len() == 1
+    assert r.warnings[0].contains("Post-process FBO 'GlowFBO' (1920x1080, source: gl.viewport) matches canvas resolution (1920x1080)")
+}
+
+test "json: FboAnalysis optional tuple resolution and empty lists" {
+    let a = FboAnalysis { total_fbos_count: 2, total_offscreen_vram_bytes: 100, backbuffer_resolution: .None, fbos: [], warnings: [] }
+    assert std.json.encode(a) == "{\"total_fbos_count\":2,\"total_offscreen_vram_bytes\":100,\"backbuffer_resolution\":null,\"fbos\":[],\"warnings\":[]}"
+    let b = FboAnalysis { backbuffer_resolution: .Some((1920, 1080)) }
+    assert std.json.encode(b) == "{\"total_fbos_count\":0,\"total_offscreen_vram_bytes\":0,\"backbuffer_resolution\":[1920,1080],\"fbos\":[],\"warnings\":[]}"
+}
+
+test "hash: fbo key hashes match rustc-hash FxHasher" {
+    let h = gprof.hash_order.Fx.new()
+    let h = gprof.hash_order.Fx.write_str(mut h, "GlowFBO")
+    assert gprof.hash_order.Fx.finish(h) == 8955906985808278605
+    let h2 = gprof.hash_order.Fx.new()
+    let h2 = gprof.hash_order.Fx.write_str(mut h2, "main")
+    assert gprof.hash_order.Fx.finish(h2) == 812864953376315205
+    let h3 = gprof.hash_order.Fx.new()
+    let h3 = gprof.hash_order.Fx.write_str(mut h3, "HalfBlur")
+    assert gprof.hash_order.Fx.finish(h3) == 10944564442085967936
+}

@@ -1,0 +1,844 @@
+namespace gprof.cli
+
+// Help text and clap-compatible argument errors for the gprof CLI.
+// Port of the strings printed by `crates/gprof-cli` (clap 4.6.6) for help and
+// argument-parsing failures. Every function is pure and returns the exact bytes
+// the Rust binary emits, including the trailing newline.
+
+priv fn finish(out: std.bytes.Bytes) -> str {
+    out.to_str() ?? ""
+}
+
+pub fn version() -> str {
+    "gprof 0.1.0\n"
+}
+
+pub fn long_help() -> str {
+    r#"gprof is a native Rust profiler for SpectorJS JSON frame captures.
+It rapidly surfaces actionable insights: texture VRAM hogging, GlowLayer occluder waste, shader permutations, and GPU particle bottlenecks.
+
+Usage: gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]
+
+Commands:
+  analyze      Full frame analysis (default)
+  compare      Compare two captures (before vs after)
+  textures     Detailed texture breakdown & VRAM usage
+  glow         GlowLayer & occluder waste audit
+  draws        Heaviest draw calls by triangle count
+  passes       Render passes sequence grouped by FBO
+  shaders      Shaders & PBR variant permutations
+  particles    GPU particle systems & transform feedback
+  uploads      Dynamic per-frame texture uploads (texImage2D)
+  instancing   Detect duplicate geometry candidates for Thin/Hardware Instancing
+  states       WebGL state thrashing & redundant calls audit
+  buffers      Geometry buffers, dynamic uploads (bufferSubData), and 32-bit index buffers
+  lint         Babylon.js performance linter rules & TypeScript code fixes
+  sorting      Material & shader sorting efficiency & ping-pong switches
+  compression  Texture compression (KTX2/ASTC) and NPOT analysis
+  fbos         Render targets (FBO) VRAM footprint
+  uniforms     Uniforms overhead & redundancy audit
+  overdraw     Screen-space overdraw & fillrate pressure analysis
+  tree         Reconstruct logical scene tree and mesh hierarchy
+  html         Generate standalone interactive HTML dashboard
+  export       Export full report as Markdown
+  help         Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [CAPTURE_JSON]
+          Path to SpectorJS JSON capture file (.json or .json.gz)
+
+Options:
+  -c, --compare <AFTER_JSON>
+          Optional second capture file to compare against (A/B testing)
+
+  -t, --textures
+          Show only texture memory breakdown
+
+  -g, --glow
+          Show only GlowLayer occluder audit
+
+  -d, --draws
+          Show only heaviest draw calls
+
+  -p, --passes
+          Show only render passes sequence
+
+  -s, --shaders
+          Show only shaders & PBR variants analysis
+
+      --particles
+          Show only GPU particles / transform feedback
+
+      --uploads
+          Show only dynamic per-frame texture uploads (texImage2D)
+
+  -i, --instancing
+          Show only instancing & batching candidates
+
+      --states
+          Show only WebGL state thrashing & redundant calls audit
+
+      --buffers
+          Show only geometry buffers, dynamic uploads (bufferSubData), and 32-bit index buffers
+
+      --lint
+          Show only Babylon.js performance linter rules & TypeScript code fixes
+
+      --sorting
+          Show only material & shader sorting efficiency and ping-pong switches
+
+      --compression
+          Show only texture compression (KTX2/ASTC) and NPOT analysis
+
+      --fbos
+          Show only render targets (FBO) VRAM footprint
+
+      --uniforms
+          Show only uniforms overhead & redundancy audit
+
+      --overdraw
+          Show only screen-space overdraw & fillrate analysis
+
+      --tree
+          Show only reconstructed scene tree and mesh hierarchy
+
+      --html <HTML_FILE>
+          Generate standalone interactive HTML dashboard (e.g. --html report.html)
+
+      --filter <PATTERN>
+          Filter items by substring (textures, shaders, or draw calls)
+
+      --fbo <FBO>
+          Filter draw calls by target FBO name / ID
+
+  -e, --export [<EXPORT>]
+          Export analysis as Markdown to file or stdout (default stdout, e.g. --export=report.md)
+
+      --json
+          Print machine-readable JSON output
+
+      --top <TOP>
+          Max rows to show in tables (default: 20)
+          
+          [default: 20]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+"#
+}
+
+pub fn short_help() -> str {
+    r#"Ultra-fast SpectorJS WebGL / WebGPU capture analyzer & profiler
+
+Usage: gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]
+
+Commands:
+  analyze      Full frame analysis (default)
+  compare      Compare two captures (before vs after)
+  textures     Detailed texture breakdown & VRAM usage
+  glow         GlowLayer & occluder waste audit
+  draws        Heaviest draw calls by triangle count
+  passes       Render passes sequence grouped by FBO
+  shaders      Shaders & PBR variant permutations
+  particles    GPU particle systems & transform feedback
+  uploads      Dynamic per-frame texture uploads (texImage2D)
+  instancing   Detect duplicate geometry candidates for Thin/Hardware Instancing
+  states       WebGL state thrashing & redundant calls audit
+  buffers      Geometry buffers, dynamic uploads (bufferSubData), and 32-bit index buffers
+  lint         Babylon.js performance linter rules & TypeScript code fixes
+  sorting      Material & shader sorting efficiency & ping-pong switches
+  compression  Texture compression (KTX2/ASTC) and NPOT analysis
+  fbos         Render targets (FBO) VRAM footprint
+  uniforms     Uniforms overhead & redundancy audit
+  overdraw     Screen-space overdraw & fillrate pressure analysis
+  tree         Reconstruct logical scene tree and mesh hierarchy
+  html         Generate standalone interactive HTML dashboard
+  export       Export full report as Markdown
+  help         Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [CAPTURE_JSON]  Path to SpectorJS JSON capture file (.json or .json.gz)
+
+Options:
+  -c, --compare <AFTER_JSON>  Optional second capture file to compare against (A/B testing)
+  -t, --textures              Show only texture memory breakdown
+  -g, --glow                  Show only GlowLayer occluder audit
+  -d, --draws                 Show only heaviest draw calls
+  -p, --passes                Show only render passes sequence
+  -s, --shaders               Show only shaders & PBR variants analysis
+      --particles             Show only GPU particles / transform feedback
+      --uploads               Show only dynamic per-frame texture uploads (texImage2D)
+  -i, --instancing            Show only instancing & batching candidates
+      --states                Show only WebGL state thrashing & redundant calls audit
+      --buffers               Show only geometry buffers, dynamic uploads (bufferSubData), and 32-bit index buffers
+      --lint                  Show only Babylon.js performance linter rules & TypeScript code fixes
+      --sorting               Show only material & shader sorting efficiency and ping-pong switches
+      --compression           Show only texture compression (KTX2/ASTC) and NPOT analysis
+      --fbos                  Show only render targets (FBO) VRAM footprint
+      --uniforms              Show only uniforms overhead & redundancy audit
+      --overdraw              Show only screen-space overdraw & fillrate analysis
+      --tree                  Show only reconstructed scene tree and mesh hierarchy
+      --html <HTML_FILE>      Generate standalone interactive HTML dashboard (e.g. --html report.html)
+      --filter <PATTERN>      Filter items by substring (textures, shaders, or draw calls)
+      --fbo <FBO>             Filter draw calls by target FBO name / ID
+  -e, --export [<EXPORT>]     Export analysis as Markdown to file or stdout (default stdout, e.g. --export=report.md)
+      --json                  Print machine-readable JSON output
+      --top <TOP>             Max rows to show in tables (default: 20) [default: 20]
+  -h, --help                  Print help (see more with '--help')
+  -V, --version               Print version
+"#
+}
+
+// `gprof help` with no arguments prints the same long help as `gprof --help`.
+pub fn help_cmd_help() -> str {
+    long_help()
+}
+
+pub fn is_subcommand(name: str) -> bool {
+    name == "analyze" || name == "compare" || name == "textures" || name == "glow"
+        || name == "draws" || name == "passes" || name == "shaders" || name == "particles"
+        || name == "uploads" || name == "instancing" || name == "states" || name == "buffers"
+        || name == "lint" || name == "sorting" || name == "compression" || name == "fbos"
+        || name == "uniforms" || name == "overdraw" || name == "tree" || name == "scene"
+        || name == "html" || name == "export" || name == "help"
+}
+
+priv fn global_options() -> str {
+    r#"      --filter <PATTERN>   Filter items by substring (textures, shaders, or draw calls)
+      --fbo <FBO>          Filter draw calls by target FBO name / ID
+  -e, --export [<EXPORT>]  Export analysis as Markdown to file or stdout (default stdout, e.g. --export=report.md)
+      --json               Print machine-readable JSON output
+      --top <TOP>          Max rows to show in tables (default: 20) [default: 20]
+  -h, --help               Print help
+"#
+}
+
+priv fn simple_help(desc: str, name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(desc)
+    out.push_str("\n\nUsage: gprof ${name} [OPTIONS] <CAPTURE>\n\nArguments:\n  <CAPTURE>  \n\nOptions:\n")
+    out.push_str(global_options())
+    finish(out)
+}
+
+pub fn sub_help(name: str) -> str {
+    if name == "analyze" {
+        simple_help("Full frame analysis (default)", "analyze")
+    } else if name == "compare" {
+        let out = std.bytes.Bytes.new()
+        out.push_str("Compare two captures (before vs after)\n\nUsage: gprof compare [OPTIONS] <BEFORE> <AFTER>\n\nArguments:\n  <BEFORE>  \n  <AFTER>   \n\nOptions:\n")
+        out.push_str(global_options())
+        finish(out)
+    } else if name == "textures" {
+        simple_help("Detailed texture breakdown & VRAM usage", "textures")
+    } else if name == "glow" {
+        simple_help("GlowLayer & occluder waste audit", "glow")
+    } else if name == "draws" {
+        simple_help("Heaviest draw calls by triangle count", "draws")
+    } else if name == "passes" {
+        simple_help("Render passes sequence grouped by FBO", "passes")
+    } else if name == "shaders" {
+        simple_help("Shaders & PBR variant permutations", "shaders")
+    } else if name == "particles" {
+        simple_help("GPU particle systems & transform feedback", "particles")
+    } else if name == "uploads" {
+        simple_help("Dynamic per-frame texture uploads (texImage2D)", "uploads")
+    } else if name == "instancing" {
+        simple_help("Detect duplicate geometry candidates for Thin/Hardware Instancing", "instancing")
+    } else if name == "states" {
+        simple_help("WebGL state thrashing & redundant calls audit", "states")
+    } else if name == "buffers" {
+        simple_help("Geometry buffers, dynamic uploads (bufferSubData), and 32-bit index buffers", "buffers")
+    } else if name == "lint" {
+        simple_help("Babylon.js performance linter rules & TypeScript code fixes", "lint")
+    } else if name == "sorting" {
+        simple_help("Material & shader sorting efficiency & ping-pong switches", "sorting")
+    } else if name == "compression" {
+        simple_help("Texture compression (KTX2/ASTC) and NPOT analysis", "compression")
+    } else if name == "fbos" {
+        simple_help("Render targets (FBO) VRAM footprint", "fbos")
+    } else if name == "uniforms" {
+        simple_help("Uniforms overhead & redundancy audit", "uniforms")
+    } else if name == "overdraw" {
+        simple_help("Screen-space overdraw & fillrate pressure analysis", "overdraw")
+    } else if name == "tree" || name == "scene" {
+        simple_help("Reconstruct logical scene tree and mesh hierarchy", "tree")
+    } else if name == "html" {
+        let out = std.bytes.Bytes.new()
+        out.push_str("Generate standalone interactive HTML dashboard\n\nUsage: gprof html [OPTIONS] <CAPTURE>\n\nArguments:\n  <CAPTURE>  \n\nOptions:\n  -o, --output <OUTPUT>    Destination HTML file path (default: report.html) [default: report.html]\n")
+        out.push_str(global_options())
+        finish(out)
+    } else if name == "export" {
+        let out = std.bytes.Bytes.new()
+        out.push_str("Export full report as Markdown\n\nUsage: gprof export [OPTIONS] <CAPTURE>\n\nArguments:\n  <CAPTURE>  \n\nOptions:\n  -o, --output <OUTPUT>    Optional destination file (prints to stdout if omitted)\n")
+        out.push_str(global_options())
+        finish(out)
+    } else if name == "help" {
+        r#"Print this message or the help of the given subcommand(s)
+
+Usage: gprof help [COMMAND]...
+
+Arguments:
+  [COMMAND]...  Print help for the subcommand(s)
+"#
+    } else {
+        ""
+    }
+}
+
+// Canonical usage fragment for a flag, e.g. "--fbo <FBO>". Accepts short
+// aliases, bare long names, and the alias "--scene" (rendered as "--tree").
+priv fn short_flag_spec(f: str) -> str {
+    if f == "-c" { return "--compare <AFTER_JSON>" }
+    if f == "-t" { return "--textures" }
+    if f == "-g" { return "--glow" }
+    if f == "-d" { return "--draws" }
+    if f == "-p" { return "--passes" }
+    if f == "-s" { return "--shaders" }
+    if f == "-i" { return "--instancing" }
+    if f == "-e" { return "--export [<EXPORT>]" }
+    if f == "-o" { return "--output <OUTPUT>" }
+    if f == "-h" { return "--help" }
+    if f == "-V" { return "--version" }
+    f.clone()
+}
+
+priv fn long_flag_spec(f: str) -> str {
+    if f == "--compare" { return "--compare <AFTER_JSON>" }
+    if f == "--export" { return "--export [<EXPORT>]" }
+    if f == "--output" { return "--output <OUTPUT>" }
+    if f == "--html" { return "--html <HTML_FILE>" }
+    if f == "--filter" { return "--filter <PATTERN>" }
+    if f == "--fbo" { return "--fbo <FBO>" }
+    if f == "--top" { return "--top <TOP>" }
+    f.clone()
+}
+
+pub fn flag_spec(flag: str) -> str {
+    long_flag_spec(short_flag_spec(norm_flag(flag)))
+}
+
+priv fn norm_flag(flag: str) -> str {
+    let f = if flag.starts_with("-") { flag.clone() } else { "--${flag}" }
+    if f == "--scene" { "--tree" } else { f }
+}
+
+priv fn canonical_cmd(cmd: str) -> str {
+    if cmd == "scene" { "tree" } else { cmd.clone() }
+}
+
+priv fn ctx_tokens(context: str) -> Vec<str> {
+    let flat = std.text.replace(context, ":", " ")
+    std.text.split_whitespace(flat)
+}
+
+priv fn context_base(context: str) -> str {
+    let toks = ctx_tokens(context)
+    if toks.len() == 0 { return "top" }
+    canonical_cmd(toks[0])
+}
+
+priv fn build_usage(cmd: str, flags: Vec<str>, required: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("Usage: gprof")
+    let top = cmd == "top"
+    if !top {
+        out.push_str(" ")
+        out.push_str(cmd)
+    }
+    if cmd == "help" {
+        out.push_str(" [COMMAND]...")
+        return finish(out)
+    }
+    if top {
+        if flags.len() > 0 {
+            for f in flags {
+                out.push_str(" ")
+                out.push_str(flag_spec(f))
+            }
+            out.push_str(" [CAPTURE_JSON]")
+        } else {
+            out.push_str(" [OPTIONS] [CAPTURE_JSON] [COMMAND]")
+        }
+    } else {
+        if flags.len() > 0 {
+            for f in flags {
+                out.push_str(" ")
+                out.push_str(flag_spec(f))
+            }
+        } else if !required {
+            out.push_str(" [OPTIONS]")
+        }
+        if cmd == "compare" {
+            out.push_str(" <BEFORE> <AFTER>")
+        } else {
+            out.push_str(" <CAPTURE>")
+        }
+    }
+    finish(out)
+}
+
+// Exact `Usage: ...` line (without trailing newline) for a context.
+// Context syntax: "<cmd>" or "<cmd>:<flags...>" (or space-separated).
+//   "top"                    -> gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]
+//   "top:--fbo"              -> gprof --fbo <FBO> [CAPTURE_JSON]
+//   "analyze"                -> gprof analyze [OPTIONS] <CAPTURE>
+//   "analyze:required"       -> gprof analyze <CAPTURE>
+//   "analyze:--top"          -> gprof analyze --top <TOP> <CAPTURE>
+//   "compare:--top"          -> gprof compare --top <TOP> <BEFORE> <AFTER>
+//   "html:--output"          -> gprof html --output <OUTPUT> <CAPTURE>
+//   "scene"                  -> gprof tree [OPTIONS] <CAPTURE>
+//   "help"                   -> gprof help [COMMAND]...
+// Flags are listed in the order provided, matching clap's smart usage.
+priv fn ctx_parts(toks: [str]) -> (Vec<str>, bool) {
+    let flags: Vec<str> = []
+    let required = false
+    let i: u64 = 1
+    while i < toks.len() {
+        let t = toks[i]
+        if t == "required" {
+            required = true
+        } else {
+            flags.push(t.clone())
+        }
+        i += 1
+    }
+    (flags, required)
+}
+
+pub fn usage_for(context: str) -> str {
+    let toks = ctx_tokens(context)
+    if toks.len() == 0 {
+        return build_usage("top", [], false)
+    }
+    let cmd = canonical_cmd(toks[0])
+    let (flags, required) = ctx_parts(toks.view_of())
+    build_usage(cmd, flags, required)
+}
+
+priv struct Scored {
+    conf: f64
+    name: str
+}
+
+priv fn strip_long(s: str) -> str {
+    if s.starts_with("--") {
+        try { std.text.strip_prefix(s, "--")? } catch { std.NotFound { .. } => s.clone() }
+    } else {
+        s.clone()
+    }
+}
+
+// strsim 0.11 `jaro` over bytes (flags are ASCII).
+priv fn jaro_matches(a: str, b: str, alen: u64, blen: u64, search: u64) -> (Vec<u8>, Vec<u8>, u64) {
+    let af = Vec.new<u8>()
+    let bf = Vec.new<u8>()
+    let i: u64 = 0
+    while i < alen {
+        af.push(0)
+        i += 1
+    }
+    let j: u64 = 0
+    while j < blen {
+        bf.push(0)
+        j += 1
+    }
+    let matches: u64 = 0
+    for ai in 0..alen {
+        let min_bound = if ai > search { ai - search } else { 0 }
+        let mb = ai + search + 1
+        let max_bound = if mb < blen { mb } else { blen }
+        let bj = min_bound
+        while bj < max_bound {
+            if bf[bj] == 0 && std.text.byte(a, ai) == std.text.byte(b, bj) {
+                af[ai] = 1
+                bf[bj] = 1
+                matches += 1
+                break
+            }
+            bj += 1
+        }
+    }
+    (af, bf, matches)
+}
+
+priv fn jaro_transpositions(a: str, b: str, alen: u64, blen: u64, af: [u8], bf: [u8]) -> u64 {
+    let transpositions: u64 = 0
+    let bi: u64 = 0
+    for ai in 0..alen {
+        if af[ai] != 0 {
+            while bi < blen {
+                if bf[bi] != 0 {
+                    if std.text.byte(a, ai) != std.text.byte(b, bi) {
+                        transpositions += 1
+                    }
+                    bi += 1
+                    break
+                }
+                bi += 1
+            }
+        }
+    }
+    transpositions
+}
+
+priv fn jaro(a: str, b: str) -> f64 {
+    let alen = std.text.len(a)
+    let blen = std.text.len(b)
+    if alen == 0 && blen == 0 { return 1.0 }
+    if alen == 0 || blen == 0 { return 0.0 }
+    let mlen = if alen > blen { alen } else { blen }
+    let half = mlen / 2
+    let search = if half > 0 { half - 1 } else { 0 }
+    let (af, bf, matches) = jaro_matches(a, b, alen, blen, search)
+    if matches == 0 { return 0.0 }
+    let transpositions = jaro_transpositions(a, b, alen, blen, af.view_of(), bf.view_of())
+    let trans = transpositions / 2
+    let mf = matches.to_f64()
+    ((mf / alen.to_f64()) + (mf / blen.to_f64()) + ((matches - trans).to_f64() / mf)) / 3.0
+}
+
+// All candidates with strsim jaro > 0.7, sorted by ascending confidence
+// (least similar first, best last), with clap's equal-confidence tie order.
+pub fn did_you_mean_all(arg: str, candidates: Vec<str>) -> Vec<str> {
+    let needle = strip_long(arg)
+    let scored: Vec<Scored> = []
+    for c in candidates {
+        let raw = strip_long(c)
+        let conf = jaro(needle, raw)
+        if conf > 0.7 {
+            let shown = if c.starts_with("-") { c.clone() } else { "--${raw}" }
+            scored.push(Scored { conf: conf, name: shown })
+        }
+    }
+    scored.sort_by { a, b => a.conf.cmp(b.conf) }
+    let out = Vec.new<str>()
+    for s in scored {
+        out.push(s.name.clone())
+    }
+    out
+}
+
+pub fn did_you_mean_best(arg: str, candidates: Vec<str>) -> str {
+    let all = did_you_mean_all(arg, candidates)
+    if all.len() == 0 { return "" }
+    let last = all.len() - 1
+    all[last].clone()
+}
+
+// clap's unknown-argument tip: the single best suggestion, or "" (clap never
+// prints the plural form for flags; it pops the best candidate).
+pub fn did_you_mean(arg: str, candidates: Vec<str>) -> str {
+    let best = did_you_mean_best(arg, candidates)
+    if best == "" { "" } else { "a similar argument exists: '${best}'" }
+}
+
+// Plural formatter (singular for one match) for callers that need the full list.
+pub fn did_you_mean_list(arg: str, candidates: Vec<str>) -> str {
+    let all = did_you_mean_all(arg, candidates)
+    if all.len() == 0 { return "" }
+    if all.len() == 1 {
+        let first = all[0].clone()
+        return "a similar argument exists: '${first}'"
+    }
+    let parts = Vec.new<str>()
+    for c in all {
+        parts.push("'${c}'")
+    }
+    "some similar arguments exist: ${std.text.join(parts, ", ")}"
+}
+
+pub fn trailing_value_tip(arg: str) -> str {
+    "to pass '${arg}' as a value, use '-- ${arg}'"
+}
+
+// Candidate long flags in clap keymap order for a command context.
+pub fn flag_candidates(context: str) -> Vec<str> {
+    let base = context_base(context)
+    if base == "top" {
+        [
+            "--compare", "--textures", "--glow", "--draws", "--passes", "--shaders",
+            "--particles", "--uploads", "--instancing", "--states", "--buffers", "--lint",
+            "--sorting", "--compression", "--fbos", "--uniforms", "--overdraw", "--tree",
+            "--scene", "--html", "--filter", "--fbo", "--export", "--json", "--top",
+            "--help", "--version",
+        ]
+    } else if base == "html" || base == "export" {
+        ["--output", "--filter", "--fbo", "--export", "--json", "--top", "--help"]
+    } else if base == "help" {
+        []
+    } else if is_subcommand(base) {
+        ["--filter", "--fbo", "--export", "--json", "--top", "--help"]
+    } else {
+        []
+    }
+}
+
+priv fn context_add_flag(context: str, flag: str) -> str {
+    let toks = ctx_tokens(context)
+    let base = if toks.len() == 0 { "top" } else { canonical_cmd(toks[0]) }
+    let (flags, required) = ctx_parts(toks.view_of())
+    if flag != "" {
+        let want = flag_spec(flag)
+        let present = false
+        for f in flags {
+            if flag_spec(f) == want { present = true }
+        }
+        if !present { flags.push(flag.clone()) }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(base)
+    for f in flags {
+        out.push_str(" ")
+        out.push_str(f)
+    }
+    if required { out.push_str(" required") }
+    finish(out)
+}
+
+priv fn normalize_usage(usage: str) -> str {
+    let u = std.text.trim_end(usage)
+    if u.starts_with("Usage:") { u } else { usage_for(u) }
+}
+
+priv fn normalize_spec(spec: str) -> str {
+    if spec.contains(" ") { spec.clone() } else { flag_spec(spec) }
+}
+
+pub fn err_unexpected_arg(arg: str, usage: str, tip: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: unexpected argument '")
+    out.push_str(arg)
+    out.push_str("' found\n")
+    if tip != "" {
+        out.push_str("\n  tip: ")
+        out.push_str(tip)
+        out.push_str("\n")
+    }
+    out.push_str("\n")
+    out.push_str(normalize_usage(usage))
+    out.push_str("\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+// Fully resolves an unknown flag error (candidates, tip, smart usage) for the
+// given context, e.g. "top", "analyze", "html:--output".
+pub fn err_unknown_flag(context: str, arg: str) -> str {
+    let cands = flag_candidates(context)
+    let best = did_you_mean_best(arg, cands)
+    let usage = if best != "" {
+        usage_for(context_add_flag(context, best))
+    } else {
+        usage_for(context)
+    }
+    let tip = if best != "" {
+        "a similar argument exists: '${best}'"
+    } else {
+        trailing_value_tip(arg)
+    }
+    err_unexpected_arg(arg, usage, tip)
+}
+
+pub fn err_value_required(spec: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: a value is required for '")
+    out.push_str(normalize_spec(spec))
+    out.push_str("' but none was supplied\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+pub fn err_invalid_value(value: str, spec: str, detail: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: invalid value '")
+    out.push_str(value)
+    out.push_str("' for '")
+    out.push_str(normalize_spec(spec))
+    out.push_str("': ")
+    out.push_str(detail)
+    out.push_str("\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+// `arg` may list multiple required arguments separated by spaces or commas.
+pub fn err_missing_required(arg: str, usage: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: the following required arguments were not provided:\n")
+    let parts = std.text.split(arg, ",")
+    for p in parts {
+        let words = std.text.split_whitespace(p)
+        for w in words {
+            out.push_str("  ")
+            out.push_str(w)
+            out.push_str("\n")
+        }
+    }
+    out.push_str("\n")
+    out.push_str(normalize_usage(usage))
+    out.push_str("\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+pub fn err_unrecognized_subcommand(name: str) -> str {
+    err_unrecognized_subcommand_usage(name, usage_for("top"))
+}
+
+pub fn err_unrecognized_subcommand_usage(name: str, usage: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: unrecognized subcommand '")
+    out.push_str(name)
+    out.push_str("'\n\n")
+    out.push_str(normalize_usage(usage))
+    out.push_str("\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+// The help subcommand has no --help flag, so its errors omit the footer.
+pub fn err_unrecognized_subcommand_no_footer(name: str, usage: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: unrecognized subcommand '")
+    out.push_str(name)
+    out.push_str("'\n\n")
+    out.push_str(normalize_usage(usage))
+    out.push_str("\n")
+    finish(out)
+}
+
+pub fn err_no_capture() -> str {
+    r#"Error: No capture file specified.
+Usage: gprof <CAPTURE_JSON> [OPTIONS]
+Run 'gprof --help' for details.
+"#
+}
+
+pub fn err_file_not_found(path: str) -> str {
+    "Error: File not found: ${path}\n"
+}
+
+pub fn err_before_file_not_found(path: str) -> str {
+    "Error: Before file not found: ${path}\n"
+}
+
+pub fn err_after_file_not_found(path: str) -> str {
+    "Error: After file not found: ${path}\n"
+}
+
+pub fn err_multiple(spec: str, usage: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: the argument '")
+    out.push_str(normalize_spec(spec))
+    out.push_str("' cannot be used multiple times\n\n")
+    out.push_str(normalize_usage(usage))
+    out.push_str("\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+pub fn err_unexpected_value(value: str, spec: str, usage: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("error: unexpected value '")
+    out.push_str(value)
+    out.push_str("' for '")
+    out.push_str(normalize_spec(spec))
+    out.push_str("' found; no more were expected\n\n")
+    out.push_str(normalize_usage(usage))
+    out.push_str("\n\nFor more information, try '--help'.\n")
+    finish(out)
+}
+
+test "version and help shrink" {
+    assert version() == "gprof 0.1.0\n"
+    assert help_cmd_help() == long_help()
+    assert long_help().len() == 3795
+    assert short_help().len() == 3665
+    assert long_help().starts_with("gprof is a native Rust profiler")
+    assert short_help().starts_with("Ultra-fast SpectorJS WebGL / WebGPU capture analyzer & profiler\n")
+    assert long_help().ends_with("  -V, --version\n          Print version\n")
+    assert short_help().ends_with("  -V, --version               Print version\n")
+}
+
+test "subcommand help and names" {
+    assert is_subcommand("analyze") == true
+    assert is_subcommand("scene") == true
+    assert is_subcommand("help") == true
+    assert is_subcommand("nosuch") == false
+    assert sub_help("nosuch") == ""
+    assert sub_help("scene") == sub_help("tree")
+    assert sub_help("analyze") == "Full frame analysis (default)\n\nUsage: gprof analyze [OPTIONS] <CAPTURE>\n\nArguments:\n  <CAPTURE>  \n\nOptions:\n      --filter <PATTERN>   Filter items by substring (textures, shaders, or draw calls)\n      --fbo <FBO>          Filter draw calls by target FBO name / ID\n  -e, --export [<EXPORT>]  Export analysis as Markdown to file or stdout (default stdout, e.g. --export=report.md)\n      --json               Print machine-readable JSON output\n      --top <TOP>          Max rows to show in tables (default: 20) [default: 20]\n  -h, --help               Print help\n"
+    assert sub_help("compare").len() == 590
+    assert sub_help("html").len() == 676
+    assert sub_help("export").len() == 645
+    assert sub_help("help").len() == 151
+}
+
+test "usage contexts" {
+    assert usage_for("top") == "Usage: gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]"
+    assert usage_for("top:--fbo") == "Usage: gprof --fbo <FBO> [CAPTURE_JSON]"
+    assert usage_for("top:--json") == "Usage: gprof --json [CAPTURE_JSON]"
+    assert usage_for("top:--export") == "Usage: gprof --export [<EXPORT>] [CAPTURE_JSON]"
+    assert usage_for("analyze") == "Usage: gprof analyze [OPTIONS] <CAPTURE>"
+    assert usage_for("analyze:required") == "Usage: gprof analyze <CAPTURE>"
+    assert usage_for("analyze:--top") == "Usage: gprof analyze --top <TOP> <CAPTURE>"
+    assert usage_for("analyze:--top --fbo") == "Usage: gprof analyze --top <TOP> --fbo <FBO> <CAPTURE>"
+    assert usage_for("compare:--top") == "Usage: gprof compare --top <TOP> <BEFORE> <AFTER>"
+    assert usage_for("compare:required") == "Usage: gprof compare <BEFORE> <AFTER>"
+    assert usage_for("html:required") == "Usage: gprof html <CAPTURE>"
+    assert usage_for("html:--output") == "Usage: gprof html --output <OUTPUT> <CAPTURE>"
+    assert usage_for("export:--output") == "Usage: gprof export --output <OUTPUT> <CAPTURE>"
+    assert usage_for("scene") == "Usage: gprof tree [OPTIONS] <CAPTURE>"
+    assert usage_for("scene:required") == "Usage: gprof tree <CAPTURE>"
+    assert usage_for("help") == "Usage: gprof help [COMMAND]..."
+}
+
+test "did you mean matches clap jaro order" {
+    let top = flag_candidates("top")
+    assert did_you_mean("--foo", top) == "a similar argument exists: '--fbo'"
+    assert did_you_mean("--zz", top) == ""
+    assert did_you_mean("--topp", top) == "a similar argument exists: '--top'"
+    assert did_you_mean("--filtr", top) == "a similar argument exists: '--filter'"
+    assert did_you_mean("--jsonn", top) == "a similar argument exists: '--json'"
+    assert did_you_mean("--output", top) == "a similar argument exists: '--top'"
+    assert did_you_mean("--outpu", top) == ""
+    assert did_you_mean("--o", top) == "a similar argument exists: '--sorting'"
+    assert did_you_mean("--e", top) == "a similar argument exists: '--help'"
+    assert did_you_mean("--scen", top) == "a similar argument exists: '--scene'"
+    assert did_you_mean("--f", top) == "a similar argument exists: '--fbo'"
+    assert did_you_mean("-x", top) == ""
+    assert did_you_mean_list("--foo", top) == "some similar arguments exist: '--fbos', '--fbo'"
+    let an = flag_candidates("analyze")
+    assert did_you_mean("--comp", an) == "a similar argument exists: '--top'"
+    assert did_you_mean("--exp", an) == "a similar argument exists: '--export'"
+    assert did_you_mean("--hel", an) == "a similar argument exists: '--help'"
+    assert did_you_mean("--tex", an) == ""
+    let ht = flag_candidates("html")
+    assert did_you_mean("--outpu", ht) == "a similar argument exists: '--output'"
+    assert did_you_mean("--eout", ht) == "a similar argument exists: '--export'"
+    assert did_you_mean("--otpu", ht) == "a similar argument exists: '--top'"
+    assert did_you_mean("foo", ["fbo", "fbos"]) == "a similar argument exists: '--fbo'"
+    assert did_you_mean("topp", ["top"]) == "a similar argument exists: '--top'"
+}
+
+test "error strings" {
+    assert err_no_capture() == "Error: No capture file specified.\nUsage: gprof <CAPTURE_JSON> [OPTIONS]\nRun 'gprof --help' for details.\n"
+    assert err_file_not_found("/nope.json") == "Error: File not found: /nope.json\n"
+    assert err_before_file_not_found("/nope.json") == "Error: Before file not found: /nope.json\n"
+    assert err_after_file_not_found("/nope2.json") == "Error: After file not found: /nope2.json\n"
+    assert err_value_required("--top <TOP>") == "error: a value is required for '--top <TOP>' but none was supplied\n\nFor more information, try '--help'.\n"
+    assert err_invalid_value("abc", "--top <TOP>", "invalid digit found in string") == "error: invalid value 'abc' for '--top <TOP>': invalid digit found in string\n\nFor more information, try '--help'.\n"
+    assert err_missing_required("<CAPTURE>", usage_for("analyze:required")) == "error: the following required arguments were not provided:\n  <CAPTURE>\n\nUsage: gprof analyze <CAPTURE>\n\nFor more information, try '--help'.\n"
+    assert err_missing_required("<BEFORE> <AFTER>", usage_for("compare:required")) == "error: the following required arguments were not provided:\n  <BEFORE>\n  <AFTER>\n\nUsage: gprof compare <BEFORE> <AFTER>\n\nFor more information, try '--help'.\n"
+    assert err_unrecognized_subcommand("nosuch") == "error: unrecognized subcommand 'nosuch'\n\nUsage: gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]\n\nFor more information, try '--help'.\n"
+    assert err_unknown_flag("top", "--foo") == "error: unexpected argument '--foo' found\n\n  tip: a similar argument exists: '--fbo'\n\nUsage: gprof --fbo <FBO> [CAPTURE_JSON]\n\nFor more information, try '--help'.\n"
+    assert err_unknown_flag("top", "--zz") == "error: unexpected argument '--zz' found\n\n  tip: to pass '--zz' as a value, use '-- --zz'\n\nUsage: gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]\n\nFor more information, try '--help'.\n"
+    assert err_unknown_flag("top", "--output") == "error: unexpected argument '--output' found\n\n  tip: a similar argument exists: '--top'\n\nUsage: gprof --top <TOP> [CAPTURE_JSON]\n\nFor more information, try '--help'.\n"
+    assert err_unknown_flag("analyze", "--zzz") == "error: unexpected argument '--zzz' found\n\n  tip: to pass '--zzz' as a value, use '-- --zzz'\n\nUsage: gprof analyze [OPTIONS] <CAPTURE>\n\nFor more information, try '--help'.\n"
+    assert err_unknown_flag("analyze:--top", "--zzz") == "error: unexpected argument '--zzz' found\n\n  tip: to pass '--zzz' as a value, use '-- --zzz'\n\nUsage: gprof analyze --top <TOP> <CAPTURE>\n\nFor more information, try '--help'.\n"
+    assert err_unknown_flag("html", "--outpu") == "error: unexpected argument '--outpu' found\n\n  tip: a similar argument exists: '--output'\n\nUsage: gprof html --output <OUTPUT> <CAPTURE>\n\nFor more information, try '--help'.\n"
+    assert err_unexpected_arg("c", usage_for("compare"), "") == "error: unexpected argument 'c' found\n\nUsage: gprof compare [OPTIONS] <BEFORE> <AFTER>\n\nFor more information, try '--help'.\n"
+    assert err_unexpected_arg("c", "compare", "") == "error: unexpected argument 'c' found\n\nUsage: gprof compare [OPTIONS] <BEFORE> <AFTER>\n\nFor more information, try '--help'.\n"
+    assert err_value_required("-c") == "error: a value is required for '--compare <AFTER_JSON>' but none was supplied\n\nFor more information, try '--help'.\n"
+    assert err_missing_required("<BEFORE>, <AFTER>", "compare:required") == err_missing_required("<BEFORE> <AFTER>", usage_for("compare:required"))
+    assert err_multiple("--top <TOP>", usage_for("top")) == "error: the argument '--top <TOP>' cannot be used multiple times\n\nUsage: gprof [OPTIONS] [CAPTURE_JSON] [COMMAND]\n\nFor more information, try '--help'.\n"
+    assert err_unexpected_value("true", "--json", usage_for("top:--json")) == "error: unexpected value 'true' for '--json' found; no more were expected\n\nUsage: gprof --json [CAPTURE_JSON]\n\nFor more information, try '--help'.\n"
+}

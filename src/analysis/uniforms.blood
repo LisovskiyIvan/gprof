@@ -1,0 +1,452 @@
+namespace gprof.analysis.uniforms
+
+@derive(std.Json)
+pub struct UniformStats {
+    pub total_calls: u64 = 0
+    pub redundant_calls: u64 = 0
+    pub redundancy_pct: f64 = 0.0
+    pub total_bytes: u64 = 0
+    pub redundant_bytes: u64 = 0
+    pub matrix_calls: u64 = 0
+    pub redundant_matrix_calls: u64 = 0
+    pub avg_uniforms_per_draw: f64 = 0.0
+    pub avg_api_calls_per_draw: f64 = 0.0
+    pub avg_active_uniforms_per_draw: f64 = 0.0
+    pub max_uniforms_in_draw: u64 = 0
+    pub top_redundant_callers: Vec<UniformCallerStat> = []
+    pub redundant_by_type: Vec<UniformTypeStat> = []
+    pub heaviest_uniform_draws: Vec<DrawUniformStat> = []
+    pub recommendations: Vec<str> = []
+}
+
+pub fn UniformStats.new() -> UniformStats { UniformStats {} }
+
+@derive(std.Json)
+pub struct UniformCallerStat {
+    pub caller: str = ""
+    pub total_calls: u64 = 0
+    pub redundant_calls: u64 = 0
+    pub redundant_pct: f64 = 0.0
+}
+
+pub fn UniformCallerStat.new() -> UniformCallerStat { UniformCallerStat {} }
+
+@derive(std.Json)
+pub struct UniformTypeStat {
+    pub type_name: str = ""
+    pub total: u64 = 0
+    pub redundant: u64 = 0
+    pub redundant_pct: f64 = 0.0
+    pub bytes: u64 = 0
+    pub redundant_bytes: u64 = 0
+}
+
+pub fn UniformTypeStat.new() -> UniformTypeStat { UniformTypeStat {} }
+
+@derive(std.Json)
+pub struct DrawUniformStat {
+    pub draw_index: u64 = 0
+    pub uniform_count: u64 = 0
+    pub shader_name: str = ""
+    pub fbo_name: str = ""
+    pub triangles: u64 = 0
+}
+
+pub fn DrawUniformStat.new() -> DrawUniformStat { DrawUniformStat {} }
+
+priv fn fmt1(x: f64) -> str {
+    std.text.fmt_f64_fixed_ties_even(x, 1)
+}
+
+priv fn fmt2(x: f64) -> str {
+    std.text.fmt_f64_fixed_ties_even(x, 2)
+}
+
+priv fn hash_str(s: str) -> u64 {
+    let h = gprof.hash_order.Fx.new()
+    let h = gprof.hash_order.Fx.write_str(mut h, s)
+    gprof.hash_order.Fx.finish(h)
+}
+
+priv fn reorder_type_entries(
+    entries: Vec<(str, (u64, u64, u64, u64))>,
+    order: Vec<u64>,
+) -> Vec<(str, (u64, u64, u64, u64))> {
+    let ordered: Vec<(str, (u64, u64, u64, u64))> = []
+    for want in order {
+        ordered.push(entries[want].clone())
+    }
+    ordered
+}
+
+priv fn reorder_caller_entries(
+    entries: Vec<(str, (u64, u64))>,
+    order: Vec<u64>,
+) -> Vec<(str, (u64, u64))> {
+    let ordered: Vec<(str, (u64, u64))> = []
+    for want in order {
+        ordered.push(entries[want].clone())
+    }
+    ordered
+}
+
+priv fn build_redundant_by_type(move entries: Vec<(str, (u64, u64, u64, u64))>) -> Vec<UniformTypeStat> {
+    let redundant_by_type: Vec<UniformTypeStat> = []
+    for entry in move entries {
+        let type_name = entry.0
+        let stats = entry.1
+        let total = stats.0
+        let redundant = stats.1
+        let bytes = stats.2
+        let redundant_bytes = stats.3
+        let red_pct = if total > 0 {
+            (redundant.to_f64() / total.to_f64()) * 100.0
+        } else {
+            0.0
+        }
+        redundant_by_type.push(UniformTypeStat {
+            type_name: type_name,
+            total: total,
+            redundant: redundant,
+            redundant_pct: red_pct,
+            bytes: bytes,
+            redundant_bytes: redundant_bytes,
+        })
+    }
+    redundant_by_type.sort_by { a, b => match b.redundant.cmp(a.redundant) {
+        .Equal => b.total.cmp(a.total)
+        other => other
+    } }
+    redundant_by_type
+}
+
+priv fn build_top_callers(move entries: Vec<(str, (u64, u64))>) -> Vec<UniformCallerStat> {
+    let top_redundant_callers: Vec<UniformCallerStat> = []
+    for entry in move entries {
+        let caller = entry.0
+        let stats = entry.1
+        let caller_total = stats.0
+        let caller_redundant = stats.1
+        if caller_redundant > 0 {
+            let red_pct = if caller_total > 0 {
+                (caller_redundant.to_f64() / caller_total.to_f64()) * 100.0
+            } else {
+                0.0
+            }
+            top_redundant_callers.push(UniformCallerStat {
+                caller: caller,
+                total_calls: caller_total,
+                redundant_calls: caller_redundant,
+                redundant_pct: red_pct,
+            })
+        }
+    }
+    top_redundant_callers.sort_by { a, b => b.redundant_calls.cmp(a.redundant_calls) }
+    top_redundant_callers
+}
+
+priv fn collect_draw_uniform_stats(
+    draws: [gprof.model.DrawCallItem],
+    mut heaviest: Vec<DrawUniformStat>,
+) -> (u64, u64) {
+    let total_draw_uniforms: u64 = 0
+    let max_uniforms_in_draw: u64 = 0
+    for draw in draws {
+        total_draw_uniforms += draw.uniform_count
+        if draw.uniform_count > max_uniforms_in_draw {
+            max_uniforms_in_draw = draw.uniform_count
+        }
+        heaviest.push(DrawUniformStat {
+            draw_index: draw.index,
+            uniform_count: draw.uniform_count,
+            shader_name: draw.shader_name.clone(),
+            fbo_name: draw.fbo_name.clone(),
+            triangles: draw.triangles,
+        })
+    }
+    (total_draw_uniforms, max_uniforms_in_draw)
+}
+
+priv fn build_uniform_recommendations(
+    redundancy_pct: f64,
+    redundant_calls: u64,
+    total_calls: u64,
+    redundant_bytes: u64,
+    redundant_matrix_calls: u64,
+    top_redundant_callers: Vec<UniformCallerStat>,
+    avg_api_calls_per_draw: f64,
+    avg_active_uniforms_per_draw: f64,
+    draws_len: u64,
+    max_uniforms_in_draw: u64,
+) -> Vec<str> {
+    let recommendations: Vec<str> = []
+    if redundancy_pct >= 20.0 {
+        let pct = fmt1(redundancy_pct)
+        let payload = gprof.model.format_bytes(redundant_bytes)
+        recommendations.push("[Calculated Estimate] Redundant uniform dispatch: ${pct}% of gl.uniform* API calls (${redundant_calls} of ${total_calls}) transmitted identical data to the driver (${payload} CPU-to-driver payload). Eliminating redundant uniform dispatches reduces CPU driver validation overhead.")
+    }
+
+    if redundant_matrix_calls > 0 {
+        let payload = gprof.model.format_bytes(redundant_bytes)
+        recommendations.push("[Hypothesis / Candidate] Matrix payload: ${redundant_matrix_calls} redundant uniformMatrix4fv calls detected (${payload} CPU-to-driver payload). If world/viewProjection matrices do not change between draws, add dirty checking on the CPU or migrate to Uniform Buffer Objects (UBOs) in WebGL 2.")
+    }
+
+    if top_redundant_callers.len() > 0 {
+        let top = top_redundant_callers[0]
+        if top.redundant_calls > 5 {
+            let pct = fmt1(top.redundant_pct)
+            recommendations.push("[Observed Fact] Caller hotspot: '${top.caller}' issued ${top.redundant_calls} redundant uniform uploads (${pct}% redundant).")
+        }
+    }
+
+    let api_avg = fmt2(avg_api_calls_per_draw)
+    let active_avg = fmt1(avg_active_uniforms_per_draw)
+    recommendations.push("[Observed Fact] Uniform frequency: average ${api_avg} gl.uniform* API calls per draw call (total ${total_calls} calls across ${draws_len} draws), while shaders declare an average of ${active_avg} active uniform variables (max ${max_uniforms_in_draw} in a single draw).")
+    recommendations
+}
+
+pub fn analyze_uniforms(capture: gprof.model.ParsedCapture) -> UniformStats {
+    let total_calls = capture.summary.uniform_calls
+    let redundant_calls = capture.summary.redundant_uniform_calls
+    let redundancy_pct = if total_calls > 0 {
+        (redundant_calls.to_f64() / total_calls.to_f64()) * 100.0
+    } else {
+        0.0
+    }
+
+    let total_bytes = capture.summary.uniform_bytes
+    let redundant_bytes = capture.summary.redundant_uniform_bytes
+
+    let matrix_calls: u64 = 0
+    let redundant_matrix_calls: u64 = 0
+
+    let by_type_map = Map.new<str, (u64, u64, u64, u64)>()
+    let caller_map = Map.new<str, (u64, u64)>()
+
+    for u in capture.uniform_commands {
+        let is_matrix = u.name.contains("Matrix")
+        if is_matrix {
+            matrix_calls += 1
+            if u.is_redundant {
+                redundant_matrix_calls += 1
+            }
+        }
+
+        let cur = by_type_map.get_cloned(u.name) ?? (0, 0, 0, 0)
+        cur.0 += 1
+        cur.2 += u.bytes
+        if u.is_redundant {
+            cur.1 += 1
+            cur.3 += u.bytes
+        }
+        by_type_map.insert(u.name.clone(), cur)
+
+        let caller = match u.stack_caller {
+            .Some(c) => c.clone(),
+            .None => "Unknown Call Site"
+        }
+        let c_entry = caller_map.get_cloned(caller) ?? (0, 0)
+        c_entry.0 += 1
+        if u.is_redundant {
+            c_entry.1 += 1
+        }
+        caller_map.insert(caller, c_entry)
+    }
+
+    // Rust iterates `FxHashMap<String, ..>` in hash-table order; reorder the insertion-ordered
+    // entries to match before the stable sort.
+    let by_type_entries = Map.into_entries(move by_type_map)
+    let by_type_hashes: Vec<u64> = []
+    for entry in by_type_entries {
+        by_type_hashes.push(hash_str(entry.0))
+    }
+    let by_type_order = gprof.hash_order.order_hashes(by_type_hashes)
+    let by_type_entries = reorder_type_entries(by_type_entries, by_type_order)
+    let redundant_by_type = build_redundant_by_type(move by_type_entries)
+
+    let caller_entries = Map.into_entries(move caller_map)
+    let caller_hashes: Vec<u64> = []
+    for entry in caller_entries {
+        caller_hashes.push(hash_str(entry.0))
+    }
+    let caller_order = gprof.hash_order.order_hashes(caller_hashes)
+    let caller_entries = reorder_caller_entries(caller_entries, caller_order)
+    let top_redundant_callers = build_top_callers(move caller_entries)
+
+    // Draw uniforms stats: count declared active uniform variables on the shader for that draw
+    let heaviest_uniform_draws: Vec<DrawUniformStat> = []
+    let (total_draw_uniforms, max_uniforms_in_draw) = collect_draw_uniform_stats(capture.draws, mut heaviest_uniform_draws)
+
+    let draws_len = capture.draws.len()
+    let avg_active_uniforms_per_draw = if draws_len > 0 {
+        total_draw_uniforms.to_f64() / draws_len.to_f64()
+    } else {
+        0.0
+    }
+
+    let avg_api_calls_per_draw = if draws_len > 0 {
+        total_calls.to_f64() / draws_len.to_f64()
+    } else {
+        0.0
+    }
+
+    let avg_uniforms_per_draw = avg_active_uniforms_per_draw
+
+    heaviest_uniform_draws.sort_by { a, b => b.uniform_count.cmp(a.uniform_count) }
+    heaviest_uniform_draws.truncate(15)
+
+    // Generate actionable recommendations
+    let recommendations = build_uniform_recommendations(
+        redundancy_pct,
+        redundant_calls,
+        total_calls,
+        redundant_bytes,
+        redundant_matrix_calls,
+        top_redundant_callers,
+        avg_api_calls_per_draw,
+        avg_active_uniforms_per_draw,
+        draws_len,
+        max_uniforms_in_draw,
+    )
+
+    UniformStats {
+        total_calls: total_calls,
+        redundant_calls: redundant_calls,
+        redundancy_pct: redundancy_pct,
+        total_bytes: total_bytes,
+        redundant_bytes: redundant_bytes,
+        matrix_calls: matrix_calls,
+        redundant_matrix_calls: redundant_matrix_calls,
+        avg_uniforms_per_draw: avg_uniforms_per_draw,
+        avg_api_calls_per_draw: avg_api_calls_per_draw,
+        avg_active_uniforms_per_draw: avg_active_uniforms_per_draw,
+        max_uniforms_in_draw: max_uniforms_in_draw,
+        top_redundant_callers: top_redundant_callers,
+        redundant_by_type: redundant_by_type,
+        heaviest_uniform_draws: heaviest_uniform_draws,
+        recommendations: recommendations,
+    }
+}
+
+test "uniforms empty capture" {
+    let capture = gprof.model.ParsedCapture {}
+    let r = analyze_uniforms(capture)
+    assert r.total_calls == 0
+    assert r.redundancy_pct == 0.0
+    assert r.avg_api_calls_per_draw == 0.0
+    assert r.recommendations.len() == 1
+    assert r.recommendations[0].contains("average 0.00 gl.uniform* API calls per draw call")
+}
+
+test "uniforms one command" {
+    let capture = gprof.model.ParsedCapture {}
+    capture.summary.uniform_calls = 1
+    capture.uniform_commands.push(gprof.model.UniformCommandItem {
+        name: "_main_vMatrix",
+        bytes: 64,
+        stack_caller: .Some("paint"),
+        is_redundant: false,
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 0,
+        uniform_count: 3,
+        shader_name: "mesh",
+        fbo_name: "Backbuffer",
+        drawing_buffer: (0, 0),
+    })
+    let r = analyze_uniforms(capture)
+    assert r.total_calls == 1
+    assert r.redundant_calls == 0
+    assert r.matrix_calls == 1
+    assert r.redundant_matrix_calls == 0
+    assert r.avg_uniforms_per_draw == 3.0
+    assert r.avg_api_calls_per_draw == 1.0
+    assert r.max_uniforms_in_draw == 3
+    assert r.redundant_by_type.len() == 1
+    assert r.redundant_by_type[0].type_name == "_main_vMatrix"
+    assert r.top_redundant_callers.len() == 0
+}
+
+test "uniforms realistic" {
+    let capture = gprof.model.ParsedCapture {}
+    capture.summary.uniform_calls = 10
+    capture.summary.redundant_uniform_calls = 3
+    capture.summary.uniform_bytes = 5_000_000
+    capture.summary.redundant_uniform_bytes = 2_000_000
+    capture.uniform_commands.push(gprof.model.UniformCommandItem {
+        name: "uModelMatrix",
+        bytes: 64,
+        is_redundant: true,
+        stack_caller: .Some("renderMesh"),
+    })
+    capture.uniform_commands.push(gprof.model.UniformCommandItem {
+        name: "uModelMatrix",
+        bytes: 64,
+        is_redundant: true,
+        stack_caller: .Some("renderMesh"),
+    })
+    capture.uniform_commands.push(gprof.model.UniformCommandItem {
+        name: "uColor",
+        bytes: 16,
+        is_redundant: false,
+        stack_caller: .Some("renderSky"),
+    })
+    capture.uniform_commands.push(gprof.model.UniformCommandItem {
+        name: "uColor",
+        bytes: 16,
+        is_redundant: true,
+        stack_caller: .None,
+    })
+    let r = analyze_uniforms(capture)
+    assert r.redundancy_pct == 30.0
+    assert r.matrix_calls == 2
+    assert r.redundant_matrix_calls == 2
+    assert r.redundant_by_type[0].type_name == "uModelMatrix"
+    assert r.redundant_by_type[0].redundant == 2
+    assert r.redundant_by_type[0].bytes == 128
+    assert r.redundant_by_type[0].redundant_bytes == 128
+    assert r.top_redundant_callers[0].caller == "renderMesh"
+    assert r.top_redundant_callers[1].caller == "Unknown Call Site"
+    assert r.recommendations.len() == 3
+    assert r.recommendations[0].contains("30.0% of gl.uniform* API calls (3 of 10)")
+    assert r.recommendations[0].contains("1.9 MB CPU-to-driver payload")
+    assert r.recommendations[1].contains("2 redundant uniformMatrix4fv calls")
+}
+
+test "uniforms caller hotspot" {
+    let capture = gprof.model.ParsedCapture {}
+    capture.summary.uniform_calls = 6
+    capture.summary.redundant_uniform_calls = 6
+    capture.summary.uniform_bytes = 512
+    capture.summary.redundant_uniform_bytes = 512
+    for i in 0..6 {
+        capture.uniform_commands.push(gprof.model.UniformCommandItem {
+            command_index: i,
+            name: "uFloat",
+            bytes: 4,
+            is_redundant: true,
+            stack_caller: .Some("loop"),
+        })
+    }
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 0,
+        uniform_count: 2,
+        shader_name: "mesh",
+        fbo_name: "Backbuffer",
+        drawing_buffer: (0, 0),
+    })
+    let r = analyze_uniforms(capture)
+    assert r.redundancy_pct == 100.0
+    assert r.redundant_by_type.len() == 1
+    assert r.redundant_by_type[0].redundant_pct == 100.0
+    assert r.top_redundant_callers.len() == 1
+    assert r.top_redundant_callers[0].caller == "loop"
+    assert r.top_redundant_callers[0].redundant_calls == 6
+    assert r.top_redundant_callers[0].redundant_pct == 100.0
+    assert r.recommendations.len() == 3
+    assert r.recommendations[0].contains("100.0% of gl.uniform* API calls (6 of 6)")
+    assert r.recommendations[0].contains("512 B CPU-to-driver payload")
+    assert r.recommendations[1].contains("Caller hotspot: 'loop' issued 6 redundant uniform uploads (100.0% redundant).")
+    assert r.recommendations[2].contains("average 6.00 gl.uniform* API calls per draw call (total 6 calls across 1 draws)")
+    assert r.recommendations[2].contains("average of 2.0 active uniform variables (max 2 in a single draw)")
+}

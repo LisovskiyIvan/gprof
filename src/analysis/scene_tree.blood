@@ -1,0 +1,761 @@
+namespace gprof.analysis.scene_tree
+
+@derive(std.Json)
+pub struct SceneTreeAnalysisResult {
+    pub total_nodes: u64 = 0
+    pub nodes: Vec<SceneNodeItem> = []
+    pub categories_summary: Vec<NodeCategorySummary> = []
+}
+
+pub fn SceneTreeAnalysisResult.new() -> SceneTreeAnalysisResult { SceneTreeAnalysisResult {} }
+
+pub struct SceneNodeItem {
+    pub id: u64 = 0
+    pub name: str = ""
+    pub category: str = ""
+    pub source_name: str = ""
+    pub draw_indices: Vec<u64> = []
+    pub world_position: Option<[f32; 3]> = .None
+    pub draw_count: u64 = 0
+    pub total_triangles: u64 = 0
+    pub vertex_buffer_bytes: u64 = 0
+    pub shaders: Vec<str> = []
+    pub passes_used: Vec<u64> = []
+    pub passes_names: Vec<str> = []
+    pub samplers: Vec<str> = []
+    pub is_instanced: bool = false
+    pub instance_count: u64 = 0
+    pub uses_32bit_index: bool = false
+}
+
+pub fn SceneNodeItem.new() -> SceneNodeItem { SceneNodeItem {} }
+
+impl std.Json for SceneNodeItem {
+    fn to_json(x: SceneNodeItem, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"id\":")
+        std.Json.to_json(x.id, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"name\":")
+        std.Json.to_json(x.name, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"category\":")
+        std.Json.to_json(x.category, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"source_name\":")
+        std.Json.to_json(x.source_name, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"draw_indices\":")
+        std.Json.to_json(x.draw_indices, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"world_position\":")
+        gprof.model.put_opt_vec3(x.world_position, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"draw_count\":")
+        std.Json.to_json(x.draw_count, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"total_triangles\":")
+        std.Json.to_json(x.total_triangles, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"vertex_buffer_bytes\":")
+        std.Json.to_json(x.vertex_buffer_bytes, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"shaders\":")
+        std.Json.to_json(x.shaders, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"passes_used\":")
+        std.Json.to_json(x.passes_used, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"passes_names\":")
+        std.Json.to_json(x.passes_names, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"samplers\":")
+        std.Json.to_json(x.samplers, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"is_instanced\":")
+        std.Json.to_json(x.is_instanced, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"instance_count\":")
+        std.Json.to_json(x.instance_count, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"uses_32bit_index\":")
+        std.Json.to_json(x.uses_32bit_index, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(_bytes: [u8], mut at: u64) -> SceneNodeItem fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "SceneNodeItem", found: .Open }
+    }
+    fn from_json_at(_bytes: [u8], mut at: u64, _depth: u64) -> SceneNodeItem fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "SceneNodeItem", found: .Open }
+    }
+    fn absent() -> SceneNodeItem fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "SceneNodeItem", found: .Open }
+    }
+}
+
+@derive(std.Json)
+pub struct NodeCategorySummary {
+    pub category: str = ""
+    pub node_count: u64 = 0
+    pub draw_count: u64 = 0
+    pub triangle_count: u64 = 0
+}
+
+pub fn NodeCategorySummary.new() -> NodeCategorySummary { NodeCategorySummary {} }
+
+@derive(Eq, Hash)
+priv enum NodeKey {
+    WorldPos([i32; 3], u64)
+    Particles
+    PostProcess(str)
+    LayerUI
+    Instanced(u64)
+    Generic(str)
+}
+
+priv fn contains_str(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s {
+            return true
+        }
+    }
+    false
+}
+
+priv fn fmt_f32_1(x: f32) -> str {
+    std.text.fmt_f32_fixed_ties_even(x, 1)
+}
+
+priv fn multiply_mix(x: u64, y: u64) -> u64 {
+    let w = std.u64.mul_wide(x, y)
+    w.lo ^ w.hi
+}
+
+// rustc-hash 2.1.3 `hash_bytes` for the 12 raw little-endian bytes of `[i32; 3]`.
+priv fn hash_i32x3(x: i32, y: i32, z: i32) -> u64 {
+    let bx = x.to_u32().to_u64()
+    let by = y.to_u32().to_u64()
+    let bz = z.to_u32().to_u64()
+    let s0 = 0x243f6a8885a308d3 ^ (bx | (by << 32))
+    let s1 = 0x13198a2e03707344 ^ (by | (bz << 32))
+    multiply_mix(s0, s1) ^ 12
+}
+
+// Matches `#[derive(Hash)]` on Rust's `NodeKey`: the variant discriminant as `usize`
+// (0..5 in declaration order), then fields in declaration order. `[i32; 3]` hashes as a
+// slice (length prefix + raw bytes through `Hasher::write`), `str` via `Fx.write_str`.
+priv fn hash_node_key(key: NodeKey) -> u64 {
+    match key {
+        NodeKey.WorldPos(pos, bucket) => {
+            let h = gprof.hash_order.Fx.new()
+            let h = gprof.hash_order.Fx.write_usize(mut h, 0)
+            let h = gprof.hash_order.Fx.write_usize(mut h, 3)
+            let h = gprof.hash_order.Fx.write_u64(mut h, hash_i32x3(pos[0], pos[1], pos[2]))
+            let h = gprof.hash_order.Fx.write_usize(mut h, bucket)
+            gprof.hash_order.Fx.finish(h)
+        }
+        NodeKey.Particles => {
+            let h = gprof.hash_order.Fx.new()
+            let h = gprof.hash_order.Fx.write_usize(mut h, 1)
+            gprof.hash_order.Fx.finish(h)
+        }
+        NodeKey.PostProcess(sname) => {
+            let h = gprof.hash_order.Fx.new()
+            let h = gprof.hash_order.Fx.write_usize(mut h, 2)
+            let h = gprof.hash_order.Fx.write_str(mut h, sname)
+            gprof.hash_order.Fx.finish(h)
+        }
+        NodeKey.LayerUI => {
+            let h = gprof.hash_order.Fx.new()
+            let h = gprof.hash_order.Fx.write_usize(mut h, 3)
+            gprof.hash_order.Fx.finish(h)
+        }
+        NodeKey.Instanced(v) => {
+            let h = gprof.hash_order.Fx.new()
+            let h = gprof.hash_order.Fx.write_usize(mut h, 4)
+            let h = gprof.hash_order.Fx.write_usize(mut h, v)
+            gprof.hash_order.Fx.finish(h)
+        }
+        NodeKey.Generic(sname) => {
+            let h = gprof.hash_order.Fx.new()
+            let h = gprof.hash_order.Fx.write_usize(mut h, 5)
+            let h = gprof.hash_order.Fx.write_str(mut h, sname)
+            gprof.hash_order.Fx.finish(h)
+        }
+    }
+}
+
+priv struct NodeStats {
+    pub total_triangles: u64 = 0
+    pub max_vram: u64 = 0
+    pub shaders: Vec<str> = []
+    pub passes_used: Vec<u64> = []
+    pub passes_names: Vec<str> = []
+    pub samplers: Vec<str> = []
+    pub is_instanced: bool = false
+    pub max_instances: u64 = 1
+    pub uses_32bit_index: bool = false
+    pub world_pos: Option<[f32; 3]> = .None
+}
+
+priv fn NodeStats.new() -> NodeStats { NodeStats {} }
+
+// Map draws to pass index.
+priv fn build_draw_pass_map(capture: gprof.model.ParsedCapture) -> Vec<(u64, str)> {
+    let draw_pass_map: Vec<(u64, str)> = []
+    let cursor: u64 = 0
+    for p_idx in 0..capture.passes.len() {
+        let pass = capture.passes[p_idx]
+        for _k in 0..pass.draw_count {
+            if cursor < capture.draws.len() {
+                draw_pass_map.push((p_idx, pass.fbo_name.clone()))
+                cursor += 1
+            }
+        }
+    }
+    while draw_pass_map.len() < capture.draws.len() {
+        draw_pass_map.push((0, "Default Backbuffer"))
+    }
+    draw_pass_map
+}
+
+priv fn node_key_for_draw(draw: gprof.model.DrawCallItem) -> NodeKey {
+    let s_lower = std.text.lower(draw.shader_name)
+    if s_lower.contains("particle") {
+        NodeKey.Particles
+    } else if s_lower.contains("layer") {
+        NodeKey.LayerUI
+    } else if draw.triangles == 2 && (s_lower.contains("blur") || s_lower.contains("merge") || s_lower.contains("procedural")) {
+        NodeKey.PostProcess(draw.shader_name.clone())
+    } else if draw.world_position is .Some(pos) {
+        let px: i32 = std.f32.round(pos[0] * 10.0).to_i32()
+        let py: i32 = std.f32.round(pos[1] * 10.0).to_i32()
+        let pz: i32 = std.f32.round(pos[2] * 10.0).to_i32()
+        let v_bucket = draw.vertex_buffer_bytes / 1024
+        NodeKey.WorldPos([px, py, pz], v_bucket)
+    } else if draw.is_instanced {
+        NodeKey.Instanced(draw.vertex_buffer_bytes)
+    } else {
+        NodeKey.Generic(draw.shader_name.clone())
+    }
+}
+
+priv fn group_draws_by_key(capture: gprof.model.ParsedCapture) -> Map<NodeKey, Vec<u64>> {
+    let groups = Map.new<NodeKey, Vec<u64>>()
+    for d_idx in 0..capture.draws.len() {
+        let draw = capture.draws[d_idx]
+        let key = node_key_for_draw(draw)
+        let cur = groups.get_cloned(key) ?? []
+        cur.push(d_idx)
+        groups.insert(key, cur)
+    }
+    groups
+}
+
+// Rust iterates `FxHashMap<NodeKey, Vec<usize>>` in hash-table order (ids are assigned in
+// that order); reorder the insertion-ordered entries to match.
+priv fn reorder_node_groups(
+    entries: Vec<(NodeKey, Vec<u64>)>,
+    order: Vec<u64>,
+) -> Vec<(NodeKey, Vec<u64>)> {
+    let ordered: Vec<(NodeKey, Vec<u64>)> = []
+    for want in order {
+        ordered.push(entries[want].clone())
+    }
+    ordered
+}
+
+priv fn merge_draw_into_stats(
+    mut stats: NodeStats,
+    d: gprof.model.DrawCallItem,
+    idx: u64,
+    draw_pass_map: Vec<(u64, str)>,
+) {
+    stats.total_triangles += d.triangles
+    if d.vertex_buffer_bytes > stats.max_vram {
+        stats.max_vram = d.vertex_buffer_bytes
+    }
+    if !contains_str(stats.shaders, d.shader_name) {
+        stats.shaders.push(d.shader_name.clone())
+    }
+    if idx < draw_pass_map.len() {
+        let pidx = draw_pass_map[idx].0
+        if !stats.passes_used.contains(pidx) {
+            stats.passes_used.push(pidx)
+            stats.passes_names.push(draw_pass_map[idx].1.clone())
+        }
+    }
+    for samp in d.samplers {
+        if !contains_str(stats.samplers, samp) {
+            stats.samplers.push(samp.clone())
+        }
+    }
+    if d.is_instanced {
+        stats.is_instanced = true
+        let ic = d.instance_count.to_u64()
+        if ic > stats.max_instances {
+            stats.max_instances = ic
+        }
+    }
+    if d.index_type_name is .Some(itype) {
+        if itype.contains("32-bit") {
+            stats.uses_32bit_index = true
+        }
+    }
+    if stats.world_pos.is_none() && d.world_position.is_some() {
+        stats.world_pos = d.world_position
+    }
+}
+
+priv fn collect_node_stats(
+    draw_indices: Vec<u64>,
+    capture: gprof.model.ParsedCapture,
+    draw_pass_map: Vec<(u64, str)>,
+) -> NodeStats {
+    let stats = NodeStats.new()
+    for i in 0..draw_indices.len() {
+        let idx = draw_indices[i]
+        let d = capture.draws[idx]
+        merge_draw_into_stats(mut stats, d, idx, draw_pass_map)
+    }
+    stats
+}
+
+priv fn draws_preview(draw_indices: Vec<u64>) -> str {
+    if draw_indices.len() <= 3 {
+        let parts: Vec<str> = []
+        for i in 0..draw_indices.len() {
+            parts.push("#${draw_indices[i]}")
+        }
+        std.text.join(parts, ", ")
+    } else {
+        "#${draw_indices[0]}, #${draw_indices[1]}, ... (#${draw_indices.len()} total)"
+    }
+}
+
+// Determine name and category (explicitly marked as Heuristic).
+priv fn node_name_category(
+    key: NodeKey,
+    draws_preview: str,
+    samplers: Vec<str>,
+    total_triangles: u64,
+    uses_32bit_index: bool,
+) -> (str, str) {
+    let category = ""
+    let name = ""
+    match key {
+        NodeKey.Particles => {
+            category = "[Heuristic] GPU Particle System"
+            name = "[Heuristic] Particle Emitters (Draws: ${draws_preview})"
+        }
+        NodeKey.LayerUI => {
+            category = "[Heuristic] UI / 2D Layer"
+            name = "[Heuristic] Screen Space UI Layer (Draws: ${draws_preview})"
+        }
+        NodeKey.PostProcess(sname) => {
+            category = "[Heuristic] Post-Process Effect"
+            name = "[Heuristic] ${sname} Quad (Draws: ${draws_preview})"
+        }
+        NodeKey.Instanced(bytes) => {
+            category = "[Heuristic] Instanced Mesh Group"
+            let kb = std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / 1024.0, 1)
+            name = "[Heuristic] Instanced Group (${kb} KB buffer, Draws: ${draws_preview})"
+        }
+        NodeKey.WorldPos(pos, _bucket) => {
+            let x: f32 = pos[0].to_f32() / 10.0
+            let y: f32 = pos[1].to_f32() / 10.0
+            let z: f32 = pos[2].to_f32() / 10.0
+            let is_vat = false
+            for s in samplers {
+                let sl = std.text.lower(s)
+                if sl.contains("vat") || sl.contains("bone") {
+                    is_vat = true
+                }
+            }
+            let xs = fmt_f32_1(x)
+            let ys = fmt_f32_1(y)
+            let zs = fmt_f32_1(z)
+
+            if is_vat {
+                category = "[Heuristic] Character (VAT Animated)"
+                name = "[Heuristic] VAT Mesh @ (${xs}, ${ys}, ${zs}) (Draws: ${draws_preview})"
+            } else if uses_32bit_index || total_triangles >= 100_000 {
+                category = "[Heuristic] High-Poly Mesh (32-Bit Index)"
+                name = "[Heuristic] High-Poly Mesh @ (${xs}, ${ys}, ${zs}) (Draws: ${draws_preview})"
+            } else if total_triangles >= 20_000 {
+                category = "[Heuristic] Medium-Poly Geometry"
+                name = "[Heuristic] Environment Model @ (${xs}, ${ys}, ${zs}) (Draws: ${draws_preview})"
+            } else {
+                category = "[Heuristic] Low-Poly Geometry"
+                name = "[Heuristic] Scene Prop @ (${xs}, ${ys}, ${zs}) (Draws: ${draws_preview})"
+            }
+        }
+        NodeKey.Generic(sname) => {
+            category = "[Heuristic] Scene Geometry"
+            name = "[Heuristic] Submesh [${sname}] (Draws: ${draws_preview})"
+        }
+    }
+    (name, category)
+}
+
+priv fn build_scene_nodes(
+    move entries: Vec<(NodeKey, Vec<u64>)>,
+    capture: gprof.model.ParsedCapture,
+    draw_pass_map: Vec<(u64, str)>,
+) -> Vec<SceneNodeItem> {
+    let nodes: Vec<SceneNodeItem> = []
+    let node_counter: u64 = 1
+    for entry in move entries {
+        let key = entry.0
+        let draw_indices = entry.1
+        let stats = collect_node_stats(draw_indices, capture, draw_pass_map)
+        let preview = draws_preview(draw_indices)
+        let (name, category) = node_name_category(key, preview, stats.samplers, stats.total_triangles, stats.uses_32bit_index)
+
+        nodes.push(SceneNodeItem {
+            id: node_counter,
+            name: name,
+            category: category,
+            source_name: "unavailable (SpectorJS capture does not retain scene mesh names)",
+            draw_count: draw_indices.len(),
+            draw_indices: draw_indices,
+            world_position: stats.world_pos,
+            total_triangles: stats.total_triangles,
+            vertex_buffer_bytes: stats.max_vram,
+            shaders: stats.shaders,
+            passes_used: stats.passes_used,
+            passes_names: stats.passes_names,
+            samplers: stats.samplers,
+            is_instanced: stats.is_instanced,
+            instance_count: stats.max_instances,
+            uses_32bit_index: stats.uses_32bit_index,
+        })
+        node_counter += 1
+    }
+    nodes
+}
+
+priv fn reorder_category_entries(
+    entries: Vec<(str, (u64, u64, u64))>,
+    order: Vec<u64>,
+) -> Vec<(str, (u64, u64, u64))> {
+    let ordered: Vec<(str, (u64, u64, u64))> = []
+    for want in order {
+        ordered.push(entries[want].clone())
+    }
+    ordered
+}
+
+priv fn build_category_summary(nodes: Vec<SceneNodeItem>) -> Vec<NodeCategorySummary> {
+    let cat_map = Map.new<str, (u64, u64, u64)>()
+    for node in nodes {
+        let cur = cat_map.get_cloned(node.category) ?? (0, 0, 0)
+        cur.0 += 1
+        cur.1 += node.draw_count
+        cur.2 += node.total_triangles
+        cat_map.insert(node.category.clone(), cur)
+    }
+
+    // Rust iterates `FxHashMap<String, ..>` in hash-table order; reorder the entries to match.
+    let cat_entries = Map.into_entries(move cat_map)
+    let cat_hashes: Vec<u64> = []
+    for entry in cat_entries {
+        let h = gprof.hash_order.Fx.new()
+        let h = gprof.hash_order.Fx.write_str(mut h, entry.0)
+        cat_hashes.push(gprof.hash_order.Fx.finish(h))
+    }
+    let cat_order = gprof.hash_order.order_hashes(cat_hashes)
+    let cat_entries = reorder_category_entries(cat_entries, cat_order)
+
+    let categories_summary: Vec<NodeCategorySummary> = []
+    for entry in move cat_entries {
+        let stats = entry.1
+        categories_summary.push(NodeCategorySummary {
+            category: entry.0,
+            node_count: stats.0,
+            draw_count: stats.1,
+            triangle_count: stats.2,
+        })
+    }
+    categories_summary.sort_by { a, b => b.triangle_count.cmp(a.triangle_count) }
+    categories_summary
+}
+
+pub fn analyze_scene_tree(capture: gprof.model.ParsedCapture) -> SceneTreeAnalysisResult {
+    let draw_pass_map = build_draw_pass_map(capture)
+    let groups = group_draws_by_key(capture)
+
+    let entries = Map.into_entries(move groups)
+    let group_hashes: Vec<u64> = []
+    for entry in entries {
+        group_hashes.push(hash_node_key(entry.0))
+    }
+    let group_order = gprof.hash_order.order_hashes(group_hashes)
+    let entries = reorder_node_groups(entries, group_order)
+
+    let nodes = build_scene_nodes(move entries, capture, draw_pass_map)
+
+    nodes.sort_by { a, b => match b.total_triangles.cmp(a.total_triangles) {
+        .Equal => b.draw_count.cmp(a.draw_count)
+        other => other
+    } }
+
+    let categories_summary = build_category_summary(nodes)
+
+    SceneTreeAnalysisResult {
+        total_nodes: nodes.len(),
+        nodes: nodes,
+        categories_summary: categories_summary,
+    }
+}
+
+test "scene tree empty capture" {
+    let capture = gprof.model.ParsedCapture {}
+    let r = analyze_scene_tree(capture)
+    assert r.total_nodes == 0
+    assert r.nodes.len() == 0
+    assert r.categories_summary.len() == 0
+}
+
+test "scene tree one draw" {
+    let capture = gprof.model.ParsedCapture {}
+    capture.passes.push(gprof.model.RenderPassItem {
+        pass_index: 0,
+        fbo_name: "Backbuffer",
+        draw_count: 1,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 0,
+        shader_name: "simple",
+        triangles: 12,
+        vertex_buffer_bytes: 512,
+        drawing_buffer: (0, 0),
+    })
+    let r = analyze_scene_tree(capture)
+    assert r.total_nodes == 1
+    let n = r.nodes[0]
+    assert n.id == 1
+    assert n.category == "[Heuristic] Scene Geometry"
+    assert n.name == "[Heuristic] Submesh [simple] (Draws: #0)"
+    assert n.draw_count == 1
+    assert n.total_triangles == 12
+    assert n.vertex_buffer_bytes == 512
+    assert n.shaders.len() == 1 && n.shaders[0] == "simple"
+    assert n.passes_used.len() == 1 && n.passes_used[0] == 0
+    assert n.passes_names.len() == 1 && n.passes_names[0] == "Backbuffer"
+    assert n.samplers.len() == 0
+    assert !n.is_instanced
+    assert n.instance_count == 1
+    assert !n.uses_32bit_index
+    assert n.world_position.is_none()
+    assert r.categories_summary.len() == 1
+    assert r.categories_summary[0].category == "[Heuristic] Scene Geometry"
+    assert r.categories_summary[0].node_count == 1
+    assert r.categories_summary[0].draw_count == 1
+    assert r.categories_summary[0].triangle_count == 12
+}
+
+test "scene tree realistic clustering" {
+    let capture = gprof.model.ParsedCapture {}
+    capture.passes.push(gprof.model.RenderPassItem {
+        pass_index: 0,
+        fbo_name: "Backbuffer",
+        draw_count: 7,
+        drawing_buffer: (0, 0),
+    })
+    capture.passes.push(gprof.model.RenderPassItem {
+        pass_index: 1,
+        fbo_name: "HUD",
+        draw_count: 1,
+        drawing_buffer: (0, 0),
+    })
+
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 0,
+        shader_name: "particles",
+        triangles: 10,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 1,
+        shader_name: "myLayer",
+        triangles: 2,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 2,
+        shader_name: "blurQuad",
+        triangles: 2,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 3,
+        shader_name: "mesh",
+        triangles: 30_000,
+        world_position: .Some([1.0, 2.0, 3.0]),
+        vertex_buffer_bytes: 2048,
+        samplers: ["boneTex"],
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 4,
+        shader_name: "mesh2",
+        triangles: 100,
+        world_position: .Some([1.02, 2.0, 3.0]),
+        vertex_buffer_bytes: 2048,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 5,
+        shader_name: "inst",
+        triangles: 50,
+        vertex_buffer_bytes: 4096,
+        is_instanced: true,
+        instance_count: 5,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 6,
+        shader_name: "big",
+        triangles: 1000,
+        world_position: .Some([-1.5, 0.0, 2.0]),
+        vertex_buffer_bytes: 1024,
+        index_type_name: .Some("32-bit"),
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 7,
+        shader_name: "myLayer",
+        triangles: 3,
+        drawing_buffer: (0, 0),
+    })
+
+    let r = analyze_scene_tree(capture)
+    assert r.total_nodes == 6
+    assert r.nodes.len() == 6
+
+    let n0 = r.nodes[0]
+    assert n0.id == 4
+    assert n0.category == "[Heuristic] Character (VAT Animated)"
+    assert n0.name == "[Heuristic] VAT Mesh @ (1.0, 2.0, 3.0) (Draws: #3, #4)"
+    assert n0.draw_count == 2
+    assert n0.total_triangles == 30_100
+    assert n0.vertex_buffer_bytes == 2048
+    assert n0.shaders.len() == 2 && n0.shaders[0] == "mesh" && n0.shaders[1] == "mesh2"
+    assert n0.samplers.len() == 1 && n0.samplers[0] == "boneTex"
+    assert n0.passes_used.len() == 1 && n0.passes_used[0] == 0
+    assert n0.passes_names.len() == 1 && n0.passes_names[0] == "Backbuffer"
+    assert n0.draw_indices.len() == 2 && n0.draw_indices[0] == 3 && n0.draw_indices[1] == 4
+    if n0.world_position is .Some(wp) {
+        assert wp[0] == 1.0 && wp[1] == 2.0 && wp[2] == 3.0
+    } else {
+        assert false
+    }
+
+    let n1 = r.nodes[1]
+    assert n1.id == 6
+    assert n1.category == "[Heuristic] High-Poly Mesh (32-Bit Index)"
+    assert n1.name == "[Heuristic] High-Poly Mesh @ (-1.5, 0.0, 2.0) (Draws: #6)"
+    assert n1.total_triangles == 1000
+    assert n1.uses_32bit_index
+
+    let n2 = r.nodes[2]
+    assert n2.id == 5
+    assert n2.category == "[Heuristic] Instanced Mesh Group"
+    assert n2.name == "[Heuristic] Instanced Group (4.0 KB buffer, Draws: #5)"
+    assert n2.is_instanced
+    assert n2.instance_count == 5
+    assert n2.vertex_buffer_bytes == 4096
+
+    let n3 = r.nodes[3]
+    assert n3.id == 3
+    assert n3.category == "[Heuristic] GPU Particle System"
+    assert n3.name == "[Heuristic] Particle Emitters (Draws: #0)"
+    assert n3.total_triangles == 10
+
+    let n4 = r.nodes[4]
+    assert n4.id == 2
+    assert n4.category == "[Heuristic] UI / 2D Layer"
+    assert n4.name == "[Heuristic] Screen Space UI Layer (Draws: #1, #7)"
+    assert n4.draw_count == 2
+    assert n4.total_triangles == 5
+    assert n4.passes_used.len() == 2 && n4.passes_used[0] == 0 && n4.passes_used[1] == 1
+    assert n4.passes_names.len() == 2 && n4.passes_names[0] == "Backbuffer" && n4.passes_names[1] == "HUD"
+
+    let n5 = r.nodes[5]
+    assert n5.id == 1
+    assert n5.category == "[Heuristic] Post-Process Effect"
+    assert n5.name == "[Heuristic] blurQuad Quad (Draws: #2)"
+    assert n5.total_triangles == 2
+
+    assert r.categories_summary.len() == 6
+    assert r.categories_summary[0].category == "[Heuristic] Character (VAT Animated)"
+    assert r.categories_summary[0].node_count == 1
+    assert r.categories_summary[0].draw_count == 2
+    assert r.categories_summary[0].triangle_count == 30_100
+    assert r.categories_summary[1].category == "[Heuristic] High-Poly Mesh (32-Bit Index)"
+    assert r.categories_summary[2].category == "[Heuristic] Instanced Mesh Group"
+    assert r.categories_summary[3].category == "[Heuristic] GPU Particle System"
+    assert r.categories_summary[4].category == "[Heuristic] UI / 2D Layer"
+    assert r.categories_summary[5].category == "[Heuristic] Post-Process Effect"
+}
+
+test "scene tree low medium and preview fallback" {
+    let capture = gprof.model.ParsedCapture {}
+    for i in 0..4 {
+        capture.draws.push(gprof.model.DrawCallItem {
+            index: i,
+            shader_name: "prop",
+            triangles: 100,
+            world_position: .Some([1.0, 2.0, 3.0]),
+            drawing_buffer: (0, 0),
+        })
+    }
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 4,
+        shader_name: "env",
+        triangles: 25_000,
+        world_position: .Some([2.0, 0.0, 0.0]),
+        drawing_buffer: (0, 0),
+    })
+    let r = analyze_scene_tree(capture)
+    assert r.total_nodes == 2
+    let med = r.nodes[0]
+    assert med.category == "[Heuristic] Medium-Poly Geometry"
+    assert med.name == "[Heuristic] Environment Model @ (2.0, 0.0, 0.0) (Draws: #4)"
+    assert med.total_triangles == 25_000
+    let low = r.nodes[1]
+    assert low.category == "[Heuristic] Low-Poly Geometry"
+    assert low.name == "[Heuristic] Scene Prop @ (1.0, 2.0, 3.0) (Draws: #0, #1, ... (#4 total))"
+    assert low.draw_count == 4
+    assert low.total_triangles == 400
+    assert low.passes_used.len() == 1 && low.passes_used[0] == 0
+    assert low.passes_names.len() == 1 && low.passes_names[0] == "Default Backbuffer"
+    assert r.categories_summary.len() == 2
+    assert r.categories_summary[0].category == "[Heuristic] Medium-Poly Geometry"
+    assert r.categories_summary[0].triangle_count == 25_000
+    assert r.categories_summary[1].category == "[Heuristic] Low-Poly Geometry"
+    assert r.categories_summary[1].node_count == 1
+    assert r.categories_summary[1].draw_count == 4
+    assert r.categories_summary[1].triangle_count == 400
+}
+
+test "json: SceneNodeItem field order and world_position" {
+    let n = SceneNodeItem {
+        id: 1,
+        name: "Node",
+        category: "Generic",
+        source_name: "src",
+        draw_indices: [],
+        world_position: .None,
+        draw_count: 0,
+        total_triangles: 0,
+        vertex_buffer_bytes: 0,
+        shaders: [],
+        passes_used: [],
+        passes_names: [],
+        samplers: [],
+        is_instanced: false,
+        instance_count: 0,
+        uses_32bit_index: false,
+    }
+    assert std.json.encode(n) == "{\"id\":1,\"name\":\"Node\",\"category\":\"Generic\",\"source_name\":\"src\",\"draw_indices\":[],\"world_position\":null,\"draw_count\":0,\"total_triangles\":0,\"vertex_buffer_bytes\":0,\"shaders\":[],\"passes_used\":[],\"passes_names\":[],\"samplers\":[],\"is_instanced\":false,\"instance_count\":0,\"uses_32bit_index\":false}"
+    let n2 = SceneNodeItem { world_position: .Some([0.5, 1.0, -2.5]) }
+    assert std.json.encode(n2).contains("\"world_position\":[0.5,1.0,-2.5],\"draw_count\":0")
+}
+
+test "hash: NodeKey hashes match rustc-hash derive(Hash)" {
+    assert hash_node_key(NodeKey.WorldPos([10, 20, 30], 2)) == 7277523510770788562
+    assert hash_node_key(NodeKey.WorldPos([-15, 0, 20], 1)) == 2820255785071804686
+    assert hash_node_key(NodeKey.Particles) == 12157901119326311915
+    assert hash_node_key(NodeKey.PostProcess("blurQuad")) == 9666350454804221584
+    assert hash_node_key(NodeKey.LayerUI) == 18026959284135166402
+    assert hash_node_key(NodeKey.Instanced(4096)) == 7791522409179330110
+    assert hash_node_key(NodeKey.Generic("simple")) == 14055231560432065166
+    assert hash_node_key(NodeKey.Generic("mesh")) == 5281377010804401888
+}

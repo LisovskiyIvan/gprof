@@ -1,0 +1,319 @@
+namespace gprof.analysis.instancing
+
+@derive(std.Json)
+pub struct InstancingCandidate {
+    pub position_buffer_bytes: u64 = 0
+    pub triangles_per_instance: u64 = 0
+    pub draw_count: u64 = 0
+    pub total_triangles: u64 = 0
+    pub program_id: Option<u32> = .None
+    pub pass_index: u64 = 0
+    pub fbo_name: str = ""
+    pub draw_indices: Vec<u64> = []
+    pub potential_saved_draws: u64 = 0
+}
+
+pub fn InstancingCandidate.new() -> InstancingCandidate { InstancingCandidate {} }
+
+@derive(std.Json)
+pub struct InstancingAnalysisResult {
+    pub total_candidates_groups: u64 = 0
+    pub total_potential_saved_draws: u64 = 0
+    pub candidates: Vec<InstancingCandidate> = []
+    pub recommendation: str = ""
+}
+
+pub fn InstancingAnalysisResult.new() -> InstancingAnalysisResult { InstancingAnalysisResult {} }
+
+// Group key: (vertex_buffer_bytes, triangles, program_id, pass_index, fbo_name).
+// Option<u32> has no Hash impl, so it is split into a bool presence flag and a u32.
+@derive(Eq, Hash)
+priv struct GroupKey {
+    priv v_bytes: u64
+    priv tris: u64
+    priv pid_present: bool
+    priv pid: u32
+    priv pass_idx: u64
+    priv fbo: str
+}
+
+// Meshes sharing the same geometry buffer size, triangle count, shader program,
+// and occurring within the SAME render pass. We do not group draws across different
+// passes (e.g. Glow pass vs main scene).
+priv fn collect_instancing_groups(draws: [gprof.model.DrawCallItem]) -> Map<GroupKey, Vec<u64>> {
+    let groups: Map<GroupKey, Vec<u64>> = Map.new()
+
+    for d in draws {
+        if d.vertex_buffer_bytes > 0 && d.triangles > 0 {
+            let pid_present = false
+            let pid: u32 = 0
+            if d.program_id is .Some(v) {
+                pid_present = true
+                pid = v
+            }
+            let key = GroupKey {
+                v_bytes: d.vertex_buffer_bytes,
+                tris: d.triangles,
+                pid_present,
+                pid,
+                pass_idx: d.pass_index,
+                fbo: d.fbo_name.clone(),
+            }
+            if groups.index_of_opt(key) is .Some(idx) {
+                groups.with_value_mut(idx) { mut v => v.push(d.index) }
+            } else {
+                let indices: Vec<u64> = [d.index]
+                groups.insert(key, indices)
+            }
+        }
+    }
+    groups
+}
+
+priv fn build_instancing_candidates(move entries: Vec<(GroupKey, Vec<u64>)>) -> (Vec<InstancingCandidate>, u64) {
+    let candidates: Vec<InstancingCandidate> = []
+    let total_saved: u64 = 0
+    for e in move entries {
+        let (key, indices) = e
+        if indices.len() > 1 {
+            let count = indices.len()
+            let saved = count - 1
+            total_saved += saved
+            let program_id: Option<u32> = .None
+            if key.pid_present {
+                program_id = .Some(key.pid)
+            }
+            candidates.push(InstancingCandidate {
+                position_buffer_bytes: key.v_bytes,
+                triangles_per_instance: key.tris,
+                draw_count: count,
+                total_triangles: key.tris * count,
+                program_id,
+                pass_index: key.pass_idx,
+                fbo_name: key.fbo,
+                draw_indices: indices,
+                potential_saved_draws: saved,
+            })
+        }
+    }
+    (candidates, total_saved)
+}
+
+priv fn reorder_group_entries(
+    entries: Vec<(GroupKey, Vec<u64>)>,
+    order: Vec<u64>,
+) -> Vec<(GroupKey, Vec<u64>)> {
+    let ordered: Vec<(GroupKey, Vec<u64>)> = []
+    for want in order {
+        ordered.push(entries[want].clone())
+    }
+    ordered
+}
+
+pub fn analyze_instancing(draws: [gprof.model.DrawCallItem]) -> InstancingAnalysisResult {
+    let groups = collect_instancing_groups(draws)
+    let entries = Map.into_entries(move groups)
+
+    // Rust iterates the FxHashMap `groups` in hash-table order; Blood's `Map` keeps insertion
+    // order. Reorder `entries` by the key hashes before consuming it.
+    let entry_hashes: Vec<u64> = []
+    for e in entries {
+        let k = e.0
+        let h = gprof.hash_order.Fx.new()
+        let h = gprof.hash_order.Fx.write_usize(mut h, k.v_bytes)
+        let h = gprof.hash_order.Fx.write_usize(mut h, k.tris)
+        let h = if k.pid_present {
+            let h2 = gprof.hash_order.Fx.write_usize(mut h, 1)
+            gprof.hash_order.Fx.write_u32(mut h2, k.pid)
+        } else {
+            gprof.hash_order.Fx.write_usize(mut h, 0)
+        }
+        let h = gprof.hash_order.Fx.write_usize(mut h, k.pass_idx)
+        let h = gprof.hash_order.Fx.write_str(mut h, k.fbo)
+        entry_hashes.push(gprof.hash_order.Fx.finish(h))
+    }
+    let entry_order = gprof.hash_order.order_hashes(entry_hashes)
+    let entries = reorder_group_entries(entries, entry_order)
+
+    let (candidates, total_saved) = build_instancing_candidates(move entries)
+
+    candidates.sort_by { a, b => b.draw_count.cmp(a.draw_count).then(b.total_triangles.cmp(a.total_triangles)) }
+
+    let grouped_draws: u64 = 0
+    for c in candidates {
+        grouped_draws += c.draw_count
+    }
+    let group_count = candidates.len()
+
+    let recommendation = "[Observed Fact] No duplicate geometry draw calls detected within individual render passes."
+    if total_saved > 0 {
+        recommendation = "[Hypothesis / Candidate] Instancing upper-bound estimate: ${grouped_draws} draw calls across ${group_count} groups share identical geometry buffers and shaders within their render passes. Merging identical meshes within each pass into Thin Instances or Hardware Instances could theoretically save up to ${total_saved} draw calls per frame (actual feasibility depends on dynamic material uniforms and culling requirements)."
+    }
+
+    InstancingAnalysisResult {
+        total_candidates_groups: group_count,
+        total_potential_saved_draws: total_saved,
+        candidates,
+        recommendation,
+    }
+}
+
+test "instancing: empty input" {
+    let draws: Vec<gprof.model.DrawCallItem> = []
+    let r = analyze_instancing(draws)
+    assert r.total_candidates_groups == 0
+    assert r.total_potential_saved_draws == 0
+    assert r.candidates.len() == 0
+    assert r.recommendation == "[Observed Fact] No duplicate geometry draw calls detected within individual render passes."
+}
+
+test "instancing: one draw is not a candidate" {
+    let draws: Vec<gprof.model.DrawCallItem> = [
+        gprof.model.DrawCallItem {
+            index: 0,
+            vertex_buffer_bytes: 128,
+            triangles: 12,
+            program_id: .Some(3),
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+    ]
+    let r = analyze_instancing(draws)
+    assert r.total_candidates_groups == 0
+    assert r.total_potential_saved_draws == 0
+    assert r.candidates.len() == 0
+    assert r.recommendation == "[Observed Fact] No duplicate geometry draw calls detected within individual render passes."
+}
+
+test "instancing: keeps pass boundaries and sorts candidates" {
+    let draws: Vec<gprof.model.DrawCallItem> = [
+        gprof.model.DrawCallItem {
+            index: 0,
+            vertex_buffer_bytes: 100,
+            triangles: 10,
+            program_id: .Some(7),
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+        gprof.model.DrawCallItem {
+            index: 1,
+            vertex_buffer_bytes: 100,
+            triangles: 10,
+            program_id: .Some(7),
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+        gprof.model.DrawCallItem {
+            index: 2,
+            vertex_buffer_bytes: 100,
+            triangles: 10,
+            program_id: .Some(7),
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+        // Same geometry/shader but a different pass and FBO: must stay alone.
+        gprof.model.DrawCallItem {
+            index: 3,
+            vertex_buffer_bytes: 100,
+            triangles: 10,
+            program_id: .Some(7),
+            pass_index: 1,
+            fbo_name: "glow",
+            ..gprof.model.DrawCallItem.new()
+        },
+        gprof.model.DrawCallItem {
+            index: 4,
+            vertex_buffer_bytes: 200,
+            triangles: 20,
+            program_id: .None,
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+        gprof.model.DrawCallItem {
+            index: 5,
+            vertex_buffer_bytes: 200,
+            triangles: 20,
+            program_id: .None,
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+        // Missing geometry data: skipped by the grouping filter.
+        gprof.model.DrawCallItem {
+            index: 6,
+            vertex_buffer_bytes: 0,
+            triangles: 10,
+            program_id: .Some(7),
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+        gprof.model.DrawCallItem {
+            index: 7,
+            vertex_buffer_bytes: 100,
+            triangles: 0,
+            program_id: .Some(7),
+            pass_index: 0,
+            fbo_name: "main",
+            ..gprof.model.DrawCallItem.new()
+        },
+    ]
+    let r = analyze_instancing(draws)
+    assert r.total_candidates_groups == 2
+    assert r.total_potential_saved_draws == 3
+    assert r.candidates.len() == 2
+    assert r.candidates[0].draw_count == 3
+    assert r.candidates[0].total_triangles == 30
+    assert r.candidates[0].position_buffer_bytes == 100
+    assert r.candidates[0].triangles_per_instance == 10
+    assert r.candidates[0].program_id == .Some(7)
+    assert r.candidates[0].pass_index == 0
+    assert r.candidates[0].fbo_name == "main"
+    assert r.candidates[0].potential_saved_draws == 2
+    assert r.candidates[0].draw_indices.len() == 3
+    assert r.candidates[0].draw_indices[0] == 0
+    assert r.candidates[0].draw_indices[1] == 1
+    assert r.candidates[0].draw_indices[2] == 2
+    assert r.candidates[1].draw_count == 2
+    assert r.candidates[1].total_triangles == 40
+    assert r.candidates[1].program_id is .None
+    assert r.candidates[1].draw_indices[0] == 4
+    assert r.candidates[1].draw_indices[1] == 5
+    assert r.recommendation == "[Hypothesis / Candidate] Instancing upper-bound estimate: 5 draw calls across 2 groups share identical geometry buffers and shaders within their render passes. Merging identical meshes within each pass into Thin Instances or Hardware Instances could theoretically save up to 3 draw calls per frame (actual feasibility depends on dynamic material uniforms and culling requirements)."
+}
+
+test "hash: instancing GroupKey hashes match rustc-hash FxHasher" {
+    // (100, 10, Some(7), 0, "main")
+    let h = gprof.hash_order.Fx.new()
+    let h = gprof.hash_order.Fx.write_usize(mut h, 100)
+    let h = gprof.hash_order.Fx.write_usize(mut h, 10)
+    let h = gprof.hash_order.Fx.write_usize(mut h, 1)
+    let h = gprof.hash_order.Fx.write_u32(mut h, 7)
+    let h = gprof.hash_order.Fx.write_usize(mut h, 0)
+    let h = gprof.hash_order.Fx.write_str(mut h, "main")
+    assert gprof.hash_order.Fx.finish(h) == 11622581940872400276
+
+    // (200, 20, None, 0, "main")
+    let n = gprof.hash_order.Fx.new()
+    let n = gprof.hash_order.Fx.write_usize(mut n, 200)
+    let n = gprof.hash_order.Fx.write_usize(mut n, 20)
+    let n = gprof.hash_order.Fx.write_usize(mut n, 0)
+    let n = gprof.hash_order.Fx.write_usize(mut n, 0)
+    let n = gprof.hash_order.Fx.write_str(mut n, "main")
+    assert gprof.hash_order.Fx.finish(n) == 15233697829992705369
+
+    // (1024, 500, Some(u32::MAX), 3, "GlowFBO")
+    let m = gprof.hash_order.Fx.new()
+    let m = gprof.hash_order.Fx.write_usize(mut m, 1024)
+    let m = gprof.hash_order.Fx.write_usize(mut m, 500)
+    let m = gprof.hash_order.Fx.write_usize(mut m, 1)
+    let m = gprof.hash_order.Fx.write_u32(mut m, 4294967295)
+    let m = gprof.hash_order.Fx.write_usize(mut m, 3)
+    let m = gprof.hash_order.Fx.write_str(mut m, "GlowFBO")
+    assert gprof.hash_order.Fx.finish(m) == 11764537872920502501
+}

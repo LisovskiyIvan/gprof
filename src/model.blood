@@ -1,0 +1,482 @@
+namespace gprof.model
+
+// Shared human-readable byte-size formatting used by analysis and reports.
+pub fn format_bytes(bytes: u64) -> str {
+    let mb = bytes.to_f64() / (1024.0 * 1024.0)
+    if mb >= 1024.0 {
+        let v = std.text.fmt_f64_fixed_ties_even(mb / 1024.0, 2)
+        "${v} GB"
+    } else if mb >= 1.0 {
+        let v = std.text.fmt_f64_fixed_ties_even(mb, 1)
+        "${v} MB"
+    } else if bytes >= 1024 {
+        let v = std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / 1024.0, 1)
+        "${v} KB"
+    } else {
+        "${bytes} B"
+    }
+}
+
+// Data model of a parsed SpectorJS frame capture.
+// Port of the Rust `model.rs`: field names and semantics are kept 1:1.
+
+@derive(Copy, Eq, std.Json)
+pub enum CompressionStatus {
+    Compressed
+    Uncompressed
+    Unknown
+}
+
+pub fn CompressionStatus.as_str(s: CompressionStatus) -> str {
+    match s {
+        .Compressed => "Yes"
+        .Uncompressed => "No"
+        .Unknown => "Unknown"
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum TextureEstimationMethod {
+    StorageSize
+    FormatCalculation
+    EstimatedFallback
+    Unknown
+}
+
+pub fn TextureEstimationMethod.as_str(m: TextureEstimationMethod) -> str {
+    match m {
+        .StorageSize => "Storage (exact)"
+        .FormatCalculation => "Calculated (format)"
+        .EstimatedFallback => "Estimated (fallback)"
+        .Unknown => "Unknown"
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum TextureUsageCategory {
+    ColorMaterial
+    GpuAnimationData
+    RenderTarget
+    Unknown
+}
+
+pub fn TextureUsageCategory.as_str(c: TextureUsageCategory) -> str {
+    match c {
+        .ColorMaterial => "Color / Material"
+        .GpuAnimationData => "GPU Animation / Data"
+        .RenderTarget => "Render Target / PostProcess"
+        .Unknown => "Unknown / Unclassified"
+    }
+}
+
+@derive(std.Json)
+pub struct CanvasInfo {
+    pub width: Option<u32> = .None
+    pub height: Option<u32> = .None
+    pub client_width: Option<u32> = .None
+    pub client_height: Option<u32> = .None
+    pub browser_agent: Option<str> = .None
+}
+
+pub fn CanvasInfo.new() -> CanvasInfo { CanvasInfo {} }
+
+@derive(std.Json)
+pub struct ContextInfo {
+    pub version: Option<u32> = .None
+    pub renderer: Option<str> = .None
+    pub vendor: Option<str> = .None
+    pub shading_language_version: Option<str> = .None
+    pub max_texture_size: Option<u32> = .None
+    pub max_draw_buffers: Option<u32> = .None
+    pub compressed_formats: Vec<str> = []
+}
+
+pub fn ContextInfo.new() -> ContextInfo { ContextInfo {} }
+
+@derive(Copy, std.Json)
+pub struct Rect {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+}
+
+pub fn Rect.new() -> Rect { Rect {} }
+
+@derive(Copy, std.Json)
+pub struct ScissorState {
+    pub enabled: bool = false
+    pub rect: Rect = Rect {}
+}
+
+pub fn ScissorState.new() -> ScissorState { ScissorState {} }
+
+@derive(std.Json)
+pub struct TextureItem {
+    pub id: u32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub format: u32 = 0
+    pub format_name: str = ""
+    pub internal_format: u32 = 0
+    pub internal_format_name: str = ""
+    @std.Json(rename: "type")
+    pub tex_type: u32 = 0
+    pub type_name: str = ""
+    pub length: u64 = 0
+    pub base_bytes: u64 = 0
+    pub mip_levels: u64 = 0
+    pub is_compressed: bool = false
+    pub compression_status: CompressionStatus = .Unknown
+    pub estimation_method: TextureEstimationMethod = .Unknown
+    pub category: TextureUsageCategory = .Unknown
+    pub target: str = ""
+    pub draw_count: u64 = 0
+    pub bound_units: Vec<u32> = []
+    pub uniform_names: Vec<str> = []
+    pub is_pot: bool = false
+}
+
+pub fn TextureItem.new() -> TextureItem { TextureItem {} }
+
+pub struct DrawCallItem {
+    pub index: u64 = 0
+    pub command_id: u64 = 0
+    pub name: str = ""
+    pub text: str = ""
+    pub mode: u32 = 0
+    pub mode_name: str = ""
+    pub count: u32 = 0
+    pub instance_count: u32 = 0
+    pub triangles: u64 = 0
+    pub points: u64 = 0
+    pub lines: u64 = 0
+    pub fbo_name: str = ""
+    pub pass_index: u64 = 0
+    pub program_id: Option<u32> = .None
+    pub shader_name: str = ""
+    pub is_glow_pass: bool = false
+    pub is_black_glow: bool = false
+    pub glow_color: Option<[f32; 4]> = .None
+    pub world_position: Option<[f32; 3]> = .None
+    pub vertex_buffer_bytes: u64 = 0
+    pub vertex_count_estimate: u64 = 0
+    pub is_instanced: bool = false
+    pub index_type: Option<u32> = .None
+    pub index_type_name: Option<str> = .None
+    pub blend_enabled: bool = false
+    pub depth_write: bool = false
+    pub cull_enabled: bool = false
+    pub uniform_count: u64 = 0
+    pub active_uniform_count: u64 = 0
+    pub samplers: Vec<str> = []
+    pub stack_component: Option<str> = .None
+    pub viewport: Rect = Rect {}
+    pub scissor: ScissorState = ScissorState {}
+    pub drawing_buffer: (u32, u32)
+}
+
+pub fn DrawCallItem.new() -> DrawCallItem { DrawCallItem { drawing_buffer: (0, 0) } }
+
+pub struct RenderPassItem {
+    pub pass_index: u64 = 0
+    pub fbo_name: str = ""
+    pub pass_type: str = ""
+    pub draw_count: u64 = 0
+    pub triangles: u64 = 0
+    pub points: u64 = 0
+    pub shaders: Vec<str> = []
+    pub start_command: u64 = 0
+    pub viewport_width: Option<u32> = .None
+    pub viewport_height: Option<u32> = .None
+    pub drawing_buffer: (u32, u32)
+    pub scissor: Option<ScissorState> = .None
+    pub vram_bytes: u64 = 0
+}
+
+pub fn RenderPassItem.new() -> RenderPassItem { RenderPassItem { drawing_buffer: (0, 0) } }
+
+// `(u32, u32)` has no `std.Json` impl; serde writes a JSON array.
+pub fn put_u32_pair(p: (u32, u32), mut out: [u8], mut at: u64) {
+    std.json.put(mut out, mut at, "[")
+    std.Json.to_json(p.0, mut out, mut at)
+    std.json.put(mut out, mut at, ",")
+    std.Json.to_json(p.1, mut out, mut at)
+    std.json.put(mut out, mut at, "]")
+}
+
+pub fn put_opt_u32_pair(v: Option<(u32, u32)>, mut out: [u8], mut at: u64) {
+    match v {
+        .None => std.json.put(mut out, mut at, "null")
+        .Some(p) => put_u32_pair(p, mut out, mut at)
+    }
+}
+
+// `Option<[f32; 3]>` has no `std.Json` impl; serde writes `null` or a JSON array.
+pub fn put_opt_vec3(v: Option<[f32; 3]>, mut out: [u8], mut at: u64) {
+    match v {
+        .None => std.json.put(mut out, mut at, "null")
+        .Some(p) => {
+            std.json.put(mut out, mut at, "[")
+            std.Json.to_json(p[0], mut out, mut at)
+            std.json.put(mut out, mut at, ",")
+            std.Json.to_json(p[1], mut out, mut at)
+            std.json.put(mut out, mut at, ",")
+            std.Json.to_json(p[2], mut out, mut at)
+            std.json.put(mut out, mut at, "]")
+        }
+    }
+}
+
+impl std.Json for RenderPassItem {
+    fn to_json(x: RenderPassItem, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"pass_index\":")
+        std.Json.to_json(x.pass_index, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"fbo_name\":")
+        std.Json.to_json(x.fbo_name, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"pass_type\":")
+        std.Json.to_json(x.pass_type, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"draw_count\":")
+        std.Json.to_json(x.draw_count, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"triangles\":")
+        std.Json.to_json(x.triangles, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"points\":")
+        std.Json.to_json(x.points, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"shaders\":")
+        std.Json.to_json(x.shaders, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"start_command\":")
+        std.Json.to_json(x.start_command, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"viewport_width\":")
+        std.Json.to_json(x.viewport_width, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"viewport_height\":")
+        std.Json.to_json(x.viewport_height, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"drawing_buffer\":")
+        put_u32_pair(x.drawing_buffer, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"scissor\":")
+        std.Json.to_json(x.scissor, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"vram_bytes\":")
+        std.Json.to_json(x.vram_bytes, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(_bytes: [u8], mut at: u64) -> RenderPassItem fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "RenderPassItem", found: .Open }
+    }
+    fn from_json_at(_bytes: [u8], mut at: u64, _depth: u64) -> RenderPassItem fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "RenderPassItem", found: .Open }
+    }
+    fn absent() -> RenderPassItem fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "RenderPassItem", found: .Open }
+    }
+}
+
+@derive(std.Json)
+pub struct ProgramItem {
+    pub id: u32 = 0
+    pub draw_count: u64 = 0
+    pub shader_name: str = ""
+    pub defines: Vec<str> = []
+    pub is_pbr: bool = false
+}
+
+pub fn ProgramItem.new() -> ProgramItem { ProgramItem {} }
+
+@derive(std.Json)
+pub struct ParticleSystemItem {
+    pub update_draw_index: u64 = 0
+    pub render_draw_index: Option<u64> = .None
+    pub particle_count: u64 = 0
+    pub quads_rendered: u64 = 0
+    pub is_transform_feedback: bool = false
+}
+
+pub fn ParticleSystemItem.new() -> ParticleSystemItem { ParticleSystemItem {} }
+
+@derive(std.Json)
+pub struct DynamicUploadItem {
+    pub command_index: u64 = 0
+    pub name: str = ""
+    pub target: u32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub format: u32 = 0
+    @std.Json(rename: "type")
+    pub tex_type: u32 = 0
+    pub stack_trace: Vec<str> = []
+}
+
+pub fn DynamicUploadItem.new() -> DynamicUploadItem { DynamicUploadItem {} }
+
+@derive(std.Json)
+pub struct DynamicBufferUploadItem {
+    pub command_index: u64 = 0
+    pub name: str = ""
+    pub target: u32 = 0
+    pub target_name: str = ""
+    pub offset: u64 = 0
+    pub size_bytes: u64 = 0
+    pub stack_trace: Vec<str> = []
+    pub data_sample: Option<str> = .None
+    pub is_duplicate: bool = false
+}
+
+pub fn DynamicBufferUploadItem.new() -> DynamicBufferUploadItem { DynamicBufferUploadItem {} }
+
+@derive(std.Json)
+pub struct UniformCommandItem {
+    pub command_index: u64 = 0
+    pub name: str = ""
+    pub location_id: Option<u32> = .None
+    pub bytes: u64 = 0
+    pub is_redundant: bool = false
+    pub stack_caller: Option<str> = .None
+}
+
+pub fn UniformCommandItem.new() -> UniformCommandItem { UniformCommandItem {} }
+
+@derive(std.Json)
+pub struct StateChangeSummary {
+    pub depth_mask_calls: u64 = 0
+    pub redundant_depth_mask: u64 = 0
+    pub color_mask_calls: u64 = 0
+    pub redundant_color_mask: u64 = 0
+    pub blend_toggle_calls: u64 = 0
+    pub redundant_blend_toggles: u64 = 0
+    pub cull_toggle_calls: u64 = 0
+    pub redundant_cull_toggles: u64 = 0
+    pub depth_test_calls: u64 = 0
+    pub redundant_depth_test: u64 = 0
+    pub fbo_bind_calls: u64 = 0
+    pub redundant_fbo_binds: u64 = 0
+    pub texture_bind_calls: u64 = 0
+    pub redundant_texture_binds: u64 = 0
+    pub vao_bind_calls: u64 = 0
+    pub redundant_vao_binds: u64 = 0
+    pub use_program_calls: u64 = 0
+    pub redundant_use_program: u64 = 0
+    pub total_redundant_calls: u64 = 0
+}
+
+pub fn StateChangeSummary.new() -> StateChangeSummary { StateChangeSummary {} }
+
+@derive(std.Json)
+pub struct MemorySummary {
+    pub buffer_memory_bytes: u64 = 0
+    pub texture_memory_bytes: u64 = 0
+    pub program_memory_bytes: u64 = 0
+    pub renderbuffer_memory_bytes: u64 = 0
+}
+
+pub fn MemorySummary.new() -> MemorySummary { MemorySummary {} }
+
+@derive(std.Json)
+pub struct FrameCaptureSummary {
+    pub total_commands: u64 = 0
+    pub draw_calls: u64 = 0
+    pub draw_elements: u64 = 0
+    pub draw_elements_instanced: u64 = 0
+    pub draw_arrays: u64 = 0
+    pub draw_arrays_instanced: u64 = 0
+    pub triangles: u64 = 0
+    pub points: u64 = 0
+    pub lines: u64 = 0
+    pub blended_draws: u64 = 0
+    pub opaque_draws: u64 = 0
+    pub index_32bit_draws: u64 = 0
+    pub index_16bit_draws: u64 = 0
+    pub unique_programs: u64 = 0
+    pub use_program_calls: u64 = 0
+    pub redundant_use_program: u64 = 0
+    pub texture_bind_calls: u64 = 0
+    pub fbo_bind_calls: u64 = 0
+    pub active_fbo_count: u64 = 0
+    pub dynamic_uploads_count: u64 = 0
+    pub buffer_subdata_calls: u64 = 0
+    pub duplicate_buffer_uploads: u64 = 0
+    pub uniform_calls: u64 = 0
+    pub redundant_uniform_calls: u64 = 0
+    pub uniform_bytes: u64 = 0
+    pub redundant_uniform_bytes: u64 = 0
+    pub total_texture_bytes: u64 = 0
+    pub total_textures_count: u64 = 0
+    pub glow_total_draws: u64 = 0
+    pub glow_black_draws: u64 = 0
+    pub glow_active_draws: u64 = 0
+    pub glow_total_triangles: u64 = 0
+    pub glow_black_triangles: u64 = 0
+    pub glow_active_triangles: u64 = 0
+    pub particle_systems_count: u64 = 0
+    pub total_particles: u64 = 0
+}
+
+pub fn FrameCaptureSummary.new() -> FrameCaptureSummary { FrameCaptureSummary {} }
+
+pub struct ParsedCapture {
+    pub canvas: Option<CanvasInfo> = .None
+    pub context: Option<ContextInfo> = .None
+    pub summary: FrameCaptureSummary = FrameCaptureSummary {}
+    pub state_changes: StateChangeSummary = StateChangeSummary {}
+    pub memory: MemorySummary = MemorySummary {}
+    pub textures: Vec<TextureItem> = []
+    pub draws: Vec<DrawCallItem> = []
+    pub passes: Vec<RenderPassItem> = []
+    pub programs: Vec<ProgramItem> = []
+    pub particles: Vec<ParticleSystemItem> = []
+    pub uploads: Vec<DynamicUploadItem> = []
+    pub buffer_uploads: Vec<DynamicBufferUploadItem> = []
+    pub uniform_commands: Vec<UniformCommandItem> = []
+}
+
+pub fn ParsedCapture.new() -> ParsedCapture { ParsedCapture {} }
+
+test "json: DynamicUploadItem type key and field order" {
+    let u = DynamicUploadItem {
+        command_index: 7,
+        name: "texImage2D",
+        target: 3553,
+        width: 2,
+        height: 3,
+        format: 6408,
+        tex_type: 5121,
+        stack_trace: [],
+    }
+    let s = std.json.encode(u)
+    assert s == "{\"command_index\":7,\"name\":\"texImage2D\",\"target\":3553,\"width\":2,\"height\":3,\"format\":6408,\"type\":5121,\"stack_trace\":[]}"
+    assert !s.contains("tex_type")
+}
+
+test "json: TextureItem type key and enum variants" {
+    let t = TextureItem { id: 1, tex_type: 5121 }
+    let s = std.json.encode(t)
+    assert s.contains("\"id\":1,\"width\":0,")
+    assert s.contains("\"type\":5121,\"type_name\":\"\"")
+    assert s.contains("\"compression_status\":\"Unknown\"")
+    assert s.contains("\"estimation_method\":\"Unknown\"")
+    assert s.contains("\"category\":\"Unknown\"")
+    assert !s.contains("tex_type")
+    assert std.json.encode(CompressionStatus.Compressed) == "\"Compressed\""
+    assert std.json.encode(TextureEstimationMethod.StorageSize) == "\"StorageSize\""
+    assert std.json.encode(TextureUsageCategory.RenderTarget) == "\"RenderTarget\""
+}
+
+test "json: RenderPassItem tuple, empty lists and options" {
+    let p = RenderPassItem { drawing_buffer: (1920, 1080) }
+    let s = std.json.encode(p)
+    assert s == "{\"pass_index\":0,\"fbo_name\":\"\",\"pass_type\":\"\",\"draw_count\":0,\"triangles\":0,\"points\":0,\"shaders\":[],\"start_command\":0,\"viewport_width\":null,\"viewport_height\":null,\"drawing_buffer\":[1920,1080],\"scissor\":null,\"vram_bytes\":0}"
+    let p2 = RenderPassItem {
+        viewport_width: .Some(800),
+        viewport_height: .Some(600),
+        drawing_buffer: (800, 600),
+        scissor: .Some(ScissorState {
+            enabled: true,
+            rect: Rect { x: -1, y: 2, width: 3, height: 4 },
+        }),
+    }
+    let s2 = std.json.encode(p2)
+    assert s2.contains("\"viewport_width\":800,\"viewport_height\":600,\"drawing_buffer\":[800,600],\"scissor\":{\"enabled\":true,\"rect\":{\"x\":-1,\"y\":2,\"width\":3,\"height\":4}},\"vram_bytes\":0}")
+}
+
+test "json: FrameCaptureSummary field order" {
+    let s = std.json.encode(FrameCaptureSummary.new())
+    assert s.starts_with("{\"total_commands\":0,\"draw_calls\":0,\"draw_elements\":0,")
+    assert s.ends_with("\"particle_systems_count\":0,\"total_particles\":0}")
+}

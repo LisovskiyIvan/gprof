@@ -1,0 +1,239 @@
+namespace gprof.analysis.shaders
+
+@derive(std.Json)
+pub struct PbrVariantDiff {
+    pub program_id: u32 = 0
+    pub draw_count: u64 = 0
+    pub unique_defines: Vec<str> = []
+}
+
+pub fn PbrVariantDiff.new() -> PbrVariantDiff { PbrVariantDiff {} }
+
+@derive(std.Json)
+pub struct ShadersAnalysisResult {
+    pub total_programs: u64 = 0
+    pub pbr_variants_count: u64 = 0
+    pub use_program_calls: u64 = 0
+    pub redundant_use_program_calls: u64 = 0
+    pub pbr_common_defines_count: u64 = 0
+    pub pbr_variants: Vec<PbrVariantDiff> = []
+    pub fragmentation_reasons: Vec<str> = []
+}
+
+pub fn ShadersAnalysisResult.new() -> ShadersAnalysisResult { ShadersAnalysisResult {} }
+
+priv struct VariantDiffFlags {
+    pub index_32: bool = false
+    pub roughness_alpha: bool = false
+    pub roughness_green: bool = false
+    pub alpha_test_diff: bool = false
+    pub uv_diff: bool = false
+    pub vat_diff: bool = false
+}
+
+priv fn VariantDiffFlags.new() -> VariantDiffFlags { VariantDiffFlags {} }
+
+// Common defines across all PBR programs: intersection of their define sets.
+priv fn common_pbr_defines(programs: [gprof.model.ProgramItem]) -> (u64, Set<str>) {
+    let pbr_variants_count: u64 = 0
+    let common: Set<str> = Set.new()
+    let have_common = false
+
+    for i in 0..programs.len() {
+        let p = programs[i]
+        if p.is_pbr {
+            pbr_variants_count += 1
+            let set: Set<str> = Set.new()
+            for d in p.defines {
+                set.insert(d.clone())
+            }
+            if !have_common {
+                common = set
+                have_common = true
+            } else {
+                let next: Set<str> = Set.new()
+                for d in common.items_view() {
+                    if set.contains(d) {
+                        next.insert(d.clone())
+                    }
+                }
+                common = next
+            }
+        }
+    }
+    (pbr_variants_count, common)
+}
+
+priv fn unique_defines(p: gprof.model.ProgramItem, common: Set<str>) -> Vec<str> {
+    let diff: Vec<str> = []
+    for d in p.defines {
+        if !common.contains(d) {
+            diff.push(d.clone())
+        }
+    }
+    diff.sort()
+    diff
+}
+
+priv fn scan_variant_flags(diff: [str], mut flags: VariantDiffFlags) {
+    for d in diff {
+        if d.contains("VERTEX_PULLING_INDEX_BUFFER_32BITS") {
+            flags.index_32 = true
+        }
+        if d.contains("ROUGHNESSSTOREINMETALMAPALPHA") {
+            flags.roughness_alpha = true
+        }
+        if d.contains("ROUGHNESSSTOREINMETALMAPGREEN") {
+            flags.roughness_green = true
+        }
+        if d.contains("ALPHATESTVALUE") {
+            flags.alpha_test_diff = true
+        }
+        if d.contains("ALBEDODIRECTUV") || d.contains("UV2") {
+            flags.uv_diff = true
+        }
+        if d.contains("GPU_VAT_PALETTE") || d.contains("BONETEXTURE") {
+            flags.vat_diff = true
+        }
+    }
+}
+
+priv fn build_fragmentation_reasons(flags: VariantDiffFlags) -> Vec<str> {
+    let reasons: Vec<str> = []
+    if flags.index_32 {
+        reasons.push("32-bit vs 16-bit Index Buffers: meshes with >65k indices trigger VERTEX_PULLING_INDEX_BUFFER_32BITS variant.")
+    }
+    if flags.roughness_alpha && flags.roughness_green {
+        reasons.push("Inconsistent ORM Packing: some materials store Roughness in Alpha, others in Green.")
+    }
+    if flags.alpha_test_diff {
+        reasons.push("Alpha Test Threshold Divergence: materials have different ALPHATESTVALUE (e.g. 0.4 vs 0.05).")
+    }
+    if flags.uv_diff {
+        reasons.push("UV Channel Mismatch: some meshes use UV channel 0, others UV channel 1 or UV2.")
+    }
+    if flags.vat_diff {
+        reasons.push("Skeletal / VAT Animation: animated meshes compile with GPU_VAT_PALETTE / BONETEXTURE while static meshes do not.")
+    }
+    reasons
+}
+
+pub fn analyze_shaders(programs: [gprof.model.ProgramItem], use_program_calls: u64, redundant_calls: u64) -> ShadersAnalysisResult {
+    let total_programs = programs.len()
+    let (pbr_variants_count, common) = common_pbr_defines(programs)
+    let pbr_common_defines_count = common.len()
+
+    let variants: Vec<PbrVariantDiff> = []
+    let flags = VariantDiffFlags.new()
+
+    for i in 0..programs.len() {
+        let p = programs[i]
+        if p.is_pbr {
+            let diff = unique_defines(p, common)
+            scan_variant_flags(diff, mut flags)
+            variants.push(PbrVariantDiff {
+                program_id: p.id,
+                draw_count: p.draw_count,
+                unique_defines: diff,
+            })
+        }
+    }
+
+    // Stable descending order by draw_count, matching the Rust sort_by_key(Reverse(..)).
+    variants.sort_by { a, b => b.draw_count.cmp(a.draw_count) }
+
+    let reasons = build_fragmentation_reasons(flags)
+
+    ShadersAnalysisResult {
+        total_programs,
+        pbr_variants_count,
+        use_program_calls,
+        redundant_use_program_calls: redundant_calls,
+        pbr_common_defines_count,
+        pbr_variants: variants,
+        fragmentation_reasons: reasons,
+    }
+}
+
+test "shaders: empty input" {
+    let programs: Vec<gprof.model.ProgramItem> = []
+    let r = analyze_shaders(programs, 0, 0)
+    assert r.total_programs == 0
+    assert r.pbr_variants_count == 0
+    assert r.pbr_common_defines_count == 0
+    assert r.pbr_variants.len() == 0
+    assert r.fragmentation_reasons.len() == 0
+    assert r.use_program_calls == 0 && r.redundant_use_program_calls == 0
+}
+
+test "shaders: one PBR program" {
+    let programs: Vec<gprof.model.ProgramItem> = [
+        gprof.model.ProgramItem {
+            id: 7,
+            draw_count: 3,
+            shader_name: "pbr",
+            defines: ["A", "B"],
+            is_pbr: true,
+        },
+    ]
+    let r = analyze_shaders(programs, 4, 1)
+    assert r.total_programs == 1
+    assert r.pbr_variants_count == 1
+    assert r.pbr_common_defines_count == 2
+    assert r.pbr_variants.len() == 1
+    assert r.pbr_variants[0].program_id == 7 && r.pbr_variants[0].draw_count == 3
+    assert r.pbr_variants[0].unique_defines.len() == 0
+    assert r.fragmentation_reasons.len() == 0
+    assert r.use_program_calls == 4 && r.redundant_use_program_calls == 1
+}
+
+test "shaders: realistic fragmentation" {
+    let programs: Vec<gprof.model.ProgramItem> = [
+        gprof.model.ProgramItem {
+            id: 1,
+            draw_count: 5,
+            shader_name: "pbr_a",
+            defines: [
+                "COMMON",
+                "VERTEX_PULLING_INDEX_BUFFER_32BITS",
+                "ROUGHNESSSTOREINMETALMAPALPHA",
+                "ALPHATESTVALUE",
+                "ALBEDODIRECTUV",
+                "GPU_VAT_PALETTE",
+            ],
+            is_pbr: true,
+        },
+        gprof.model.ProgramItem {
+            id: 2,
+            draw_count: 9,
+            shader_name: "pbr_b",
+            defines: ["COMMON", "ROUGHNESSSTOREINMETALMAPGREEN"],
+            is_pbr: true,
+        },
+        gprof.model.ProgramItem {
+            id: 3,
+            draw_count: 100,
+            shader_name: "std",
+            defines: ["VERTEX_PULLING_INDEX_BUFFER_32BITS"],
+            is_pbr: false,
+        },
+    ]
+    let r = analyze_shaders(programs, 12, 3)
+    assert r.total_programs == 3
+    assert r.pbr_variants_count == 2
+    assert r.pbr_common_defines_count == 1
+    assert r.pbr_variants.len() == 2
+    assert r.pbr_variants[0].program_id == 2
+    assert r.pbr_variants[0].unique_defines.len() == 1
+    assert r.pbr_variants[0].unique_defines[0] == "ROUGHNESSSTOREINMETALMAPGREEN"
+    assert r.pbr_variants[1].program_id == 1
+    assert r.pbr_variants[1].unique_defines.len() == 5
+    assert r.pbr_variants[1].unique_defines[0] == "ALBEDODIRECTUV"
+    assert r.pbr_variants[1].unique_defines[4] == "VERTEX_PULLING_INDEX_BUFFER_32BITS"
+    assert r.fragmentation_reasons.len() == 5
+    assert r.fragmentation_reasons[0].starts_with("32-bit vs 16-bit Index Buffers")
+    assert r.fragmentation_reasons[1].starts_with("Inconsistent ORM Packing")
+    assert r.fragmentation_reasons[2].starts_with("Alpha Test Threshold Divergence")
+    assert r.fragmentation_reasons[3].starts_with("UV Channel Mismatch")
+    assert r.fragmentation_reasons[4].starts_with("Skeletal / VAT Animation")
+}

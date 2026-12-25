@@ -1,0 +1,191 @@
+namespace gprof.analysis.states
+
+@derive(std.Json)
+pub struct StateItem {
+    pub name: str = ""
+    pub total_calls: u64 = 0
+    pub redundant_calls: u64 = 0
+    pub redundant_pct: f64 = 0.0
+}
+
+pub fn StateItem.new() -> StateItem { StateItem {} }
+
+@derive(std.Json)
+pub struct StateAnalysis {
+    pub total_state_calls: u64 = 0
+    pub total_redundant_calls: u64 = 0
+    pub overall_redundancy_pct: f64 = 0.0
+    pub items: Vec<StateItem> = []
+    pub opaque_draws: u64 = 0
+    pub blended_draws: u64 = 0
+    pub warnings: Vec<str> = []
+}
+
+pub fn StateAnalysis.new() -> StateAnalysis { StateAnalysis {} }
+
+priv fn make_item(name: str, total: u64, redundant: u64) -> StateItem {
+    let pct: f64 = 0.0
+    if total > 0 {
+        pct = (redundant.to_f64() / total.to_f64()) * 100.0
+    }
+    StateItem {
+        name: name.clone(),
+        total_calls: total,
+        redundant_calls: redundant,
+        redundant_pct: pct,
+    }
+}
+
+pub fn analyze(capture: gprof.model.ParsedCapture) -> StateAnalysis {
+    let items: Vec<StateItem> = []
+    items.push(make_item("depthMask", capture.state_changes.depth_mask_calls, capture.state_changes.redundant_depth_mask))
+    items.push(make_item("enable/disable (BLEND)", capture.state_changes.blend_toggle_calls, capture.state_changes.redundant_blend_toggles))
+    items.push(make_item("enable/disable (DEPTH_TEST)", capture.state_changes.depth_test_calls, capture.state_changes.redundant_depth_test))
+    items.push(make_item("enable/disable (CULL_FACE)", capture.state_changes.cull_toggle_calls, capture.state_changes.redundant_cull_toggles))
+    items.push(make_item("colorMask", capture.state_changes.color_mask_calls, capture.state_changes.redundant_color_mask))
+    items.push(make_item("useProgram", capture.state_changes.use_program_calls, capture.state_changes.redundant_use_program))
+    items.push(make_item("bindTexture", capture.state_changes.texture_bind_calls, capture.state_changes.redundant_texture_binds))
+    items.push(make_item("bindFramebuffer", capture.state_changes.fbo_bind_calls, capture.state_changes.redundant_fbo_binds))
+    items.push(make_item("bindVertexArray", capture.state_changes.vao_bind_calls, capture.state_changes.redundant_vao_binds))
+
+    let total_calls: u64 = 0
+    let total_redundant: u64 = 0
+    for it in items {
+        total_calls += it.total_calls
+        total_redundant += it.redundant_calls
+    }
+    let overall_pct: f64 = 0.0
+    if total_calls > 0 {
+        overall_pct = (total_redundant.to_f64() / total_calls.to_f64()) * 100.0
+    }
+
+    let warnings: Vec<str> = []
+    if capture.state_changes.redundant_depth_mask > 0 {
+        let denom = capture.state_changes.depth_mask_calls
+        if denom == 0 {
+            denom = 1
+        }
+        let pct = (capture.state_changes.redundant_depth_mask.to_f64() / denom.to_f64()) * 100.0
+        let pct_str = std.text.fmt_f64_fixed_ties_even(pct, 1)
+        warnings.push("${capture.state_changes.redundant_depth_mask} redundant depthMask() calls (${pct_str}% of depthMask). Babylon.js state cache bypass: calling depthMask with existing value stalls the WebGL pipeline.")
+    }
+    if capture.state_changes.redundant_blend_toggles > 0 {
+        warnings.push("${capture.state_changes.redundant_blend_toggles} redundant BLEND toggle calls. Avoid enabling/disabling GL_BLEND when already in that state.")
+    }
+    if capture.state_changes.redundant_depth_test > 0 {
+        warnings.push("${capture.state_changes.redundant_depth_test} redundant DEPTH_TEST toggle calls.")
+    }
+    if capture.state_changes.redundant_use_program > 0 {
+        warnings.push("${capture.state_changes.redundant_use_program} redundant useProgram() calls. Redundant shader program switches waste CPU cycles.")
+    }
+
+    StateAnalysis {
+        total_state_calls: total_calls,
+        total_redundant_calls: total_redundant,
+        overall_redundancy_pct: overall_pct,
+        items,
+        opaque_draws: capture.summary.opaque_draws,
+        blended_draws: capture.summary.blended_draws,
+        warnings,
+    }
+}
+
+test "states: empty capture" {
+    let capture = gprof.model.ParsedCapture {}
+    let r = analyze(capture)
+    assert r.total_state_calls == 0
+    assert r.total_redundant_calls == 0
+    assert r.overall_redundancy_pct == 0.0
+    assert r.items.len() == 9
+    assert r.items[0].name == "depthMask"
+    assert r.items[8].name == "bindVertexArray"
+    assert r.opaque_draws == 0 && r.blended_draws == 0
+    assert r.warnings.len() == 0
+}
+
+test "states: one state change" {
+    let capture = gprof.model.ParsedCapture {
+        state_changes: gprof.model.StateChangeSummary {
+            depth_mask_calls: 3,
+            redundant_depth_mask: 1,
+        },
+        summary: gprof.model.FrameCaptureSummary {
+            opaque_draws: 2,
+            blended_draws: 5,
+        },
+    }
+    let r = analyze(capture)
+    assert r.total_state_calls == 3
+    assert r.total_redundant_calls == 1
+    let expected: f64 = (1.0 / 3.0) * 100.0
+    assert std.f64.abs(r.overall_redundancy_pct - expected) < 0.000000001
+    assert r.items[0].total_calls == 3
+    assert r.items[0].redundant_calls == 1
+    assert std.f64.abs(r.items[0].redundant_pct - expected) < 0.000000001
+    assert r.items[1].total_calls == 0 && r.items[1].redundant_pct == 0.0
+    assert r.opaque_draws == 2 && r.blended_draws == 5
+    assert r.warnings.len() == 1
+    assert r.warnings[0] == "1 redundant depthMask() calls (33.3% of depthMask). Babylon.js state cache bypass: calling depthMask with existing value stalls the WebGL pipeline."
+}
+
+test "states: realistic capture" {
+    let capture = gprof.model.ParsedCapture {
+        state_changes: gprof.model.StateChangeSummary {
+            depth_mask_calls: 10,
+            redundant_depth_mask: 4,
+            color_mask_calls: 4,
+            redundant_color_mask: 2,
+            blend_toggle_calls: 5,
+            redundant_blend_toggles: 2,
+            cull_toggle_calls: 7,
+            redundant_cull_toggles: 0,
+            depth_test_calls: 3,
+            redundant_depth_test: 1,
+            fbo_bind_calls: 2,
+            redundant_fbo_binds: 0,
+            texture_bind_calls: 20,
+            redundant_texture_binds: 15,
+            vao_bind_calls: 6,
+            redundant_vao_binds: 3,
+            use_program_calls: 8,
+            redundant_use_program: 1,
+        },
+        summary: gprof.model.FrameCaptureSummary {
+            opaque_draws: 11,
+            blended_draws: 6,
+        },
+    }
+    let r = analyze(capture)
+    assert r.total_state_calls == 65
+    assert r.total_redundant_calls == 28
+    let expected: f64 = (28.0 / 65.0) * 100.0
+    assert std.f64.abs(r.overall_redundancy_pct - expected) < 0.000000001
+    assert r.items.len() == 9
+    assert r.items[0].name == "depthMask" && r.items[0].redundant_pct == 40.0
+    assert r.items[1].name == "enable/disable (BLEND)" && r.items[1].redundant_pct == 40.0
+    assert r.items[2].name == "enable/disable (DEPTH_TEST)"
+    assert r.items[3].name == "enable/disable (CULL_FACE)" && r.items[3].redundant_pct == 0.0
+    assert r.items[4].name == "colorMask" && r.items[4].redundant_pct == 50.0
+    assert r.items[5].name == "useProgram" && r.items[5].redundant_pct == 12.5
+    assert r.items[6].name == "bindTexture" && r.items[6].redundant_pct == 75.0
+    assert r.items[7].name == "bindFramebuffer" && r.items[7].redundant_pct == 0.0
+    assert r.items[8].name == "bindVertexArray" && r.items[8].redundant_pct == 50.0
+    assert r.opaque_draws == 11 && r.blended_draws == 6
+    assert r.warnings.len() == 4
+    assert r.warnings[0] == "4 redundant depthMask() calls (40.0% of depthMask). Babylon.js state cache bypass: calling depthMask with existing value stalls the WebGL pipeline."
+    assert r.warnings[1] == "2 redundant BLEND toggle calls. Avoid enabling/disabling GL_BLEND when already in that state."
+    assert r.warnings[2] == "1 redundant DEPTH_TEST toggle calls."
+    assert r.warnings[3] == "1 redundant useProgram() calls. Redundant shader program switches waste CPU cycles."
+}
+
+test "states: zero depthMask calls uses denominator 1" {
+    let capture = gprof.model.ParsedCapture {
+        state_changes: gprof.model.StateChangeSummary {
+            depth_mask_calls: 0,
+            redundant_depth_mask: 1,
+        },
+    }
+    let r = analyze(capture)
+    assert r.warnings.len() == 1
+    assert r.warnings[0] == "1 redundant depthMask() calls (100.0% of depthMask). Babylon.js state cache bypass: calling depthMask with existing value stalls the WebGL pipeline."
+}

@@ -1,0 +1,3307 @@
+namespace gprof.parser.commands
+
+// Per-command WebGL state machine.
+// CONTRACT (port target): `State.on_command` consumes one raw JSON command object and mutates
+// the reconstructed GL state exactly like `parser/mod.rs` + `parser/cmd.rs` do in Rust.
+// `State.finish` assembles the `ParsedCapture` (textures, programs, passes, summary).
+
+@derive(Eq, Hash)
+priv struct UniformKey {
+    program: u32 = 0
+    location: u32 = 0
+}
+
+@derive(Eq, Hash)
+priv struct BufKey {
+    target: u32 = 0
+    offset: u64 = 0
+    sample: str = ""
+}
+
+pub struct State {
+    pub cmd_index: u64 = 0
+    pub summary: gprof.model.FrameCaptureSummary = gprof.model.FrameCaptureSummary.new()
+    pub state_changes: gprof.model.StateChangeSummary = gprof.model.StateChangeSummary.new()
+    pub draws: Vec<gprof.model.DrawCallItem> = []
+    pub passes: Vec<gprof.model.RenderPassItem> = []
+    pub uploads: Vec<gprof.model.DynamicUploadItem> = []
+    pub buffer_uploads: Vec<gprof.model.DynamicBufferUploadItem> = []
+    pub uniform_commands: Vec<gprof.model.UniformCommandItem> = []
+    pub particles: Vec<gprof.model.ParticleSystemItem> = []
+    pub raw_textures: Map<u32, gprof.parser.textures.RawTexData> = Map.new<u32, gprof.parser.textures.RawTexData>()
+    pub tex_draw_counts: Map<u32, u64> = Map.new<u32, u64>()
+    // Insertion logs for Rust's `FxHashSet`s: `gprof.hash_order` replays the hashbrown
+    // layout from the exact attempt stream, duplicates included.
+    pub tex_bound_units: Map<u32, gprof.parser.textures.UnitLog> = Map.new<u32, gprof.parser.textures.UnitLog>()
+    pub tex_uniform_names: Map<u32, gprof.parser.textures.NameLog> = Map.new<u32, gprof.parser.textures.NameLog>()
+    pub program_draw_counts: Map<u32, u64> = Map.new<u32, u64>()
+    pub program_shaders: Map<u32, (str, Vec<str>)> = Map.new<u32, (str, Vec<str>)>()
+
+    priv drawing_buffer_w: u32 = 0
+    priv drawing_buffer_h: u32 = 0
+    priv current_viewport: gprof.model.Rect = gprof.model.Rect.new()
+    priv current_scissor: gprof.model.ScissorState = gprof.model.ScissorState.new()
+    priv current_depth_mask: bool = true
+    priv current_depth_test: bool = true
+    priv current_blend: bool = false
+    priv current_cull: bool = false
+    priv current_color_mask: [bool; 4] = [true, true, true, true]
+    priv current_vao: Option<u64> = .None
+    priv current_unit: u32 = 0
+    // Set per command: whether the command bytes contain a Spector object tag at all.
+    // Texture discovery is a pure traversal for those tags, so commands without one skip it.
+    priv tex_scan: bool = true
+    priv bound_textures: Map<u32, u32> = Map.new<u32, u32>()
+    priv current_program_id: Option<u32> = .None
+    priv current_fbo: str = "Default Backbuffer"
+    priv current_pass: gprof.model.RenderPassItem = gprof.model.RenderPassItem.new()
+    priv current_uniform_values: Map<UniformKey, u64> = Map.new<UniformKey, u64>()
+    priv seen_buffer_samples: Set<BufKey> = Set.new<BufKey>()
+    // Per-command transaction for the streaming raw path: texture collection and uniform
+    // texture bumps are buffered so an anomaly can roll back and re-run `on_command_slow`.
+    priv txn_active: bool = false
+    priv txn_raw: Map<u32, gprof.parser.textures.RawTexData> = Map.new<u32, gprof.parser.textures.RawTexData>()
+    priv txn_bumps: Vec<(u32, str)> = []
+}
+
+pub fn State.new() -> State { State {} }
+
+// ---------------------------------------------------------------------------
+// Cursor helpers: mirror `serde_json::Value::as_*` / `get` (wrong JSON kind ->
+// None, malformed JSON still fails `std.json.Bad`).
+// ---------------------------------------------------------------------------
+
+priv fn c_u64(c: std.json.Cursor) -> Option<u64> fails { std.json.Bad } {
+    if c.kind()? is .Number {
+        try { .Some(c.as_u64()?) } catch { std.json.Bad { .. } => .None }
+    } else {
+        .None
+    }
+}
+
+priv fn c_i64(c: std.json.Cursor) -> Option<i64> fails { std.json.Bad } {
+    if c.kind()? is .Number {
+        try { .Some(c.as_i64()?) } catch { std.json.Bad { .. } => .None }
+    } else {
+        .None
+    }
+}
+
+priv fn c_f64(c: std.json.Cursor) -> Option<f64> fails { std.json.Bad } {
+    if c.kind()? is .Number {
+        try { .Some(c.as_f64()?) } catch { std.json.Bad { .. } => .None }
+    } else {
+        .None
+    }
+}
+
+priv fn c_bool(c: std.json.Cursor) -> Option<bool> fails { std.json.Bad } {
+    if c.kind()? is .Bool { .Some(c.as_bool()?) } else { .None }
+}
+
+priv fn c_str(c: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    if c.kind()? is .Str { .Some(c.as_str()?) } else { .None }
+}
+
+priv fn obj_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    if c.kind()? is .Object { c.get_field(key)? } else { .None }
+}
+
+priv fn idx_opt(c: std.json.Cursor, i: u64) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    try { .Some(c.index(i)?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn arg_cursor(args: Option<std.json.Cursor>, i: u64) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    if args is .Some(a) { idx_opt(a, i)? } else { .None }
+}
+
+priv fn arg_u64(args: Option<std.json.Cursor>, i: u64) -> Option<u64> fails { std.json.Bad } {
+    if arg_cursor(args, i)? is .Some(v) { c_u64(v)? } else { .None }
+}
+
+priv fn arg_i64(args: Option<std.json.Cursor>, i: u64) -> Option<i64> fails { std.json.Bad } {
+    if arg_cursor(args, i)? is .Some(v) { c_i64(v)? } else { .None }
+}
+
+priv fn arg_bool(args: Option<std.json.Cursor>, i: u64) -> Option<bool> fails { std.json.Bad } {
+    if arg_cursor(args, i)? is .Some(v) { c_bool(v)? } else { .None }
+}
+
+// ---------------------------------------------------------------------------
+// Raw command scanner: one structural pass over the command bytes.
+// The streaming parser already validated every command with `std.json.Pull`,
+// so this path avoids repeated `Cursor` re-validation and re-scans of nested
+// values (`uniforms[].texture.visual` can be several KB of base64 per draw).
+// `r_stream_pass` handles the common field order transactionally; any anomaly or
+// non-standard ordering falls back to the two-phase span walker (`on_command_spans`),
+// and finally to the Cursor path (`on_command_slow`) for exact diagnostics.
+// ---------------------------------------------------------------------------
+
+@inline(always)
+priv fn r_is_ws(c: u8) -> bool {
+    c == 32 || c == 10 || c == 9 || c == 13
+}
+
+@inline(always)
+priv fn r_skip_ws(b: [u8], i: u64, n: u64) -> u64 {
+    let p = i
+    while p < n && r_is_ws(b[p]) {
+        p += 1
+    }
+    p
+}
+
+@inline(always)
+priv fn r_bad(i: u64) -> std.json.Bad {
+    std.json.Bad { at: i, expected: "json value", found: .Other }
+}
+
+@inline(always)
+priv fn r_skip_string(b: [u8], i: u64, n: u64) -> u64 fails { std.json.Bad } {
+    if i >= n || b[i] != 34 { fail r_bad(i) }
+    let p = i + 1
+    while p < n {
+        let j = std.json.find_escape(b, p)
+        if j >= n { fail r_bad(p) }
+        if b[j] == 34 { return j + 1 }
+        p = j + 2
+    }
+    fail r_bad(p)
+}
+
+@inline(always)
+priv fn r_prim_end(b: [u8], i: u64, n: u64) -> u64 fails { std.json.Bad } {
+    if i >= n { fail r_bad(i) }
+    let c = b[i]
+    if c == 116 {
+        if i + 4 <= n && b[i + 1] == 114 && b[i + 2] == 117 && b[i + 3] == 101 { return i + 4 }
+        fail r_bad(i)
+    } else if c == 102 {
+        if i + 5 <= n && b[i + 1] == 97 && b[i + 2] == 108 && b[i + 3] == 115 && b[i + 4] == 101 { return i + 5 }
+        fail r_bad(i)
+    } else if c == 110 {
+        if i + 4 <= n && b[i + 1] == 117 && b[i + 2] == 108 && b[i + 3] == 108 { return i + 4 }
+        fail r_bad(i)
+    }
+    if !((c >= 48 && c <= 57) || c == 45) { fail r_bad(i) }
+    let p = i
+    while p < n {
+        let d = b[p]
+        if r_is_ws(d) || d == 44 || d == 93 || d == 125 || d == 58 || d == 123 || d == 91 || d == 34 {
+            break
+        }
+        p += 1
+    }
+    if p == i { fail r_bad(p) }
+    p
+}
+
+priv fn r_skip_object(b: [u8], p: u64, n: u64, depth: u64) -> u64 fails { std.json.Bad } {
+    let q = r_skip_ws(b, p + 1, n)
+    if q < n && b[q] == 125 { return q + 1 }
+    let r = q
+    while true {
+        let ks = r_skip_ws(b, r, n)
+        if ks >= n || b[ks] != 34 { fail r_bad(ks) }
+        let ke = r_skip_string(b, ks, n)?
+        let cs = r_skip_ws(b, ke, n)
+        if cs >= n || b[cs] != 58 { fail r_bad(cs) }
+        let vs = r_skip_value(b, cs + 1, n, depth + 1)?
+        let se = r_skip_ws(b, vs, n)
+        if se >= n { fail r_bad(se) }
+        if b[se] == 44 {
+            r = se + 1
+        } else if b[se] == 125 {
+            return se + 1
+        } else {
+            fail r_bad(se)
+        }
+    }
+    p
+}
+
+priv fn r_skip_array(b: [u8], p: u64, n: u64, depth: u64) -> u64 fails { std.json.Bad } {
+    let q = r_skip_ws(b, p + 1, n)
+    if q < n && b[q] == 93 { return q + 1 }
+    let r = q
+    while true {
+        let vs = r_skip_value(b, r, n, depth + 1)?
+        let se = r_skip_ws(b, vs, n)
+        if se >= n { fail r_bad(se) }
+        if b[se] == 44 {
+            r = se + 1
+        } else if b[se] == 93 {
+            return se + 1
+        } else {
+            fail r_bad(se)
+        }
+    }
+    p
+}
+
+priv fn r_skip_value(b: [u8], i: u64, n: u64, depth: u64) -> u64 fails { std.json.Bad } {
+    if depth > std.json.MAX_DEPTH { fail r_bad(i) }
+    let p = r_skip_ws(b, i, n)
+    if p >= n { fail r_bad(p) }
+    let c = b[p]
+    if c == 34 { return r_skip_string(b, p, n)? }
+    if c == 123 { return r_skip_object(b, p, n, depth)? }
+    if c == 91 { return r_skip_array(b, p, n, depth)? }
+    r_prim_end(b, p, n)?
+}
+
+@inline(always)
+priv fn r_field_head(b: [u8], p: u64, n: u64) -> (u64, u64, u64) fails { std.json.Bad } {
+    if p >= n || b[p] != 34 { fail r_bad(p) }
+    let ke = r_skip_string(b, p, n)?
+    let ks = p + 1
+    let key_e = ke - 1
+    let cs = r_skip_ws(b, ke, n)
+    if cs >= n || b[cs] != 58 { fail r_bad(cs) }
+    let vs = r_skip_ws(b, cs + 1, n)
+    (ks, key_e, vs)
+}
+
+// Returns (position after the separator, true when the container closed).
+@inline(always)
+priv fn r_next_sep(b: [u8], p: u64, n: u64, close: u8) -> (u64, bool) fails { std.json.Bad } {
+    let se = r_skip_ws(b, p, n)
+    if se >= n { fail r_bad(se) }
+    if b[se] == 44 { return (r_skip_ws(b, se + 1, n), false) }
+    if b[se] == close { return (se + 1, true) }
+    fail r_bad(se)
+}
+
+priv fn r_tex_collect_value(mut st: State, b: [u8], vs: u64, n: u64) -> u64 fails { std.json.Bad } {
+    if st.txn_active {
+        return gprof.parser.texwalk.collect_value_end(b, vs, n, mut st.txn_raw)?
+    }
+    gprof.parser.texwalk.collect_value_end(b, vs, n, mut st.raw_textures)?
+}
+
+priv fn r_tex_collect_slice(mut st: State, rb: [u8]) fails { std.json.Bad } {
+    if st.txn_active {
+        gprof.parser.texwalk.collect(rb, mut st.txn_raw)?
+    } else {
+        gprof.parser.texwalk.collect(rb, mut st.raw_textures)?
+    }
+}
+
+priv fn r_txn_reset(mut st: State) {
+    st.txn_active = false
+    st.txn_raw.clear()
+    st.txn_bumps.clear()
+}
+
+priv fn r_txn_commit(mut st: State) {
+    if st.txn_raw.len() > 0 {
+        let incoming = move st.txn_raw
+        st.txn_raw = Map.new<u32, gprof.parser.textures.RawTexData>()
+        for entry in move incoming.into_entries() {
+            let tid = entry.0
+            let item = entry.1
+            let replace = if st.raw_textures.get_view(tid) is .Some(existing) {
+                item.length > existing.length || (existing.internal_format == 0 && item.internal_format != 0)
+            } else {
+                true
+            }
+            if replace {
+                st.raw_textures.insert(tid, item)
+            }
+        }
+    }
+    if st.txn_bumps.len() > 0 {
+        let bumps = move st.txn_bumps
+        st.txn_bumps = []
+        for pair in bumps {
+            let tid = pair.0
+            let uname = pair.1
+            bump_tex_ref(mut st, tid, uname)
+        }
+    }
+    st.txn_active = false
+}
+
+@inline(always)
+priv fn r_collect_or_skip(mut st: State, b: [u8], vs: u64, n: u64, skip_depth: u64) -> u64 fails { std.json.Bad } {
+    if b[vs] == 123 || b[vs] == 91 {
+        r_tex_collect_value(mut st, b, vs, n)?
+    } else {
+        r_skip_value(b, vs, n, skip_depth)?
+    }
+}
+
+@inline(always)
+priv fn r_optional_string(b: [u8], vs: u64, n: u64, expected: str) -> (u64, Option<str>) fails { std.json.Bad } {
+    if b[vs] == 34 {
+        let ve = r_skip_string(b, vs, n)?
+        (ve, .Some(r_decode_quoted(b, vs, ve)?))
+    } else if b[vs] == 110 {
+        (r_prim_end(b, vs, n)?, .None)
+    } else {
+        fail std.json.Bad { at: vs, expected: expected.clone(), found: .Other }
+    }
+}
+
+// Decodes a quoted JSON string occupying b[qs..qe] (quotes included).
+priv fn r_decode_quoted(b: [u8], qs: u64, qe: u64) -> str fails { std.json.Bad } {
+    if qe <= qs + 1 { return "" }
+    if std.bytes.find_byte(b, qs + 1, qe - 1, 92) >= qe - 1 {
+        return std.text.from_utf8_lossy(b[qs + 1..qe - 1])
+    }
+    std.json.Cursor.new(b[qs..qe]).as_str()?
+}
+
+@inline(always)
+priv fn r_key_eq(b: [u8], ks: u64, ke: u64, want: str) -> bool {
+    std.json.key_eq(b[ks..ke], want)
+}
+
+priv fn r_elem_f64(b: [u8], s: u64, e: u64, fallback: f64) -> f64 {
+    if s >= e { return fallback }
+    let c = b[s]
+    if !((c >= 48 && c <= 57) || c == 45) { return fallback }
+    try {
+        std.json.Cursor.new(b[s..e]).as_f64()?
+    } catch {
+        std.json.Bad { .. } => fallback
+    }
+}
+
+priv fn r_parse_stack(b: [u8], vs: u64, n: u64) -> (u64, Vec<str>) fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let q = r_skip_ws(b, vs + 1, n)
+    if q < n && b[q] == 93 { return (q + 1, out) }
+    let p = q
+    while true {
+        if p >= n || b[p] != 34 { fail r_bad(p) }
+        let e = r_skip_string(b, p, n)?
+        out.push(r_decode_quoted(b, p, e)?)
+        let se = r_skip_ws(b, e, n)
+        if se >= n { fail r_bad(se) }
+        if b[se] == 44 {
+            p = r_skip_ws(b, se + 1, n)
+        } else if b[se] == 93 {
+            return (se + 1, out)
+        } else {
+            fail r_bad(se)
+        }
+    }
+    (p, out)
+}
+
+priv fn r_glow_color(b: [u8]) -> Option<[f32; 4]> fails { std.json.Bad } {
+    let n = b.len()
+    if n == 0 || b[0] != 91 { return .None }
+    let vals: [f64; 4] = [0.0, 0.0, 0.0, 1.0]
+    let p = r_skip_ws(b, 1, n)
+    let idx: u64 = 0
+    while p < n && b[p] != 93 {
+        let e = r_skip_value(b, p, n, 1)?
+        if idx < 4 {
+            vals[idx] = r_elem_f64(b, p, e, vals[idx])
+        }
+        idx += 1
+        let se = r_skip_ws(b, e, n)
+        if se >= n { break }
+        if b[se] == 44 {
+            p = r_skip_ws(b, se + 1, n)
+        } else {
+            break
+        }
+    }
+    if idx >= 3 {
+        .Some([vals[0].to_f32(), vals[1].to_f32(), vals[2].to_f32(), vals[3].to_f32()])
+    } else {
+        .None
+    }
+}
+
+priv fn r_world_position(b: [u8]) -> Option<[f32; 3]> fails { std.json.Bad } {
+    let n = b.len()
+    if n == 0 || b[0] != 91 { return .None }
+    let vals: [f64; 3] = [0.0, 0.0, 0.0]
+    let p = r_skip_ws(b, 1, n)
+    let idx: u64 = 0
+    while p < n && b[p] != 93 {
+        let e = r_skip_value(b, p, n, 1)?
+        if idx >= 12 && idx <= 14 {
+            let slot = idx - 12
+            vals[slot] = r_elem_f64(b, p, e, vals[slot])
+        }
+        idx += 1
+        if idx >= 16 { break }
+        let se = r_skip_ws(b, e, n)
+        if se >= n { break }
+        if b[se] == 44 {
+            p = r_skip_ws(b, se + 1, n)
+        } else {
+            break
+        }
+    }
+    if idx >= 16 {
+        .Some([vals[0].to_f32(), vals[1].to_f32(), vals[2].to_f32()])
+    } else {
+        .None
+    }
+}
+
+@inline(always)
+priv fn r_find_field_span(b: [u8], obj_s: u64, n: u64, want: str) -> Option<(u64, u64)> fails { std.json.Bad } {
+    let p = r_skip_ws(b, obj_s + 1, n)
+    if p < n && b[p] == 125 { return .None }
+    let cur = p
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        let val_e = r_skip_value(b, vs, n, 1)?
+        if r_key_eq(b, ks, key_e, want) {
+            return .Some((vs, val_e))
+        }
+        let (np, closed) = r_next_sep(b, val_e, n, 125)?
+        cur = np
+        if closed { break }
+    }
+    .None
+}
+
+priv fn r_spektor_id(b: [u8], vs: u64, ve: u64) -> Option<u32> fails { std.json.Bad } {
+    let n = ve
+    if vs >= n || b[vs] != 123 { return .None }
+    let tag = r_find_field_span(b, vs, n, "__SPECTOR_Object_TAG")?
+    let ts: u64 = 0
+    let te: u64 = 0
+    let has_tag = false
+    if tag is .Some(sp) {
+        ts = sp.0
+        te = sp.1
+        has_tag = true
+    }
+    if !has_tag || ts >= te || b[ts] != 123 { return .None }
+    let id_span = r_find_field_span(b, ts, te, "id")?
+    let id_s: u64 = 0
+    let id_e: u64 = 0
+    let has_id = false
+    if id_span is .Some(sp) {
+        id_s = sp.0
+        id_e = sp.1
+        has_id = true
+    }
+    if !has_id || id_e <= id_s { return .None }
+    let c0 = b[id_s]
+    if !((c0 >= 48 && c0 <= 57) || c0 == 45) { return .None }
+    if gprof.parser.texwalk.token_u64(b, id_s, id_e) is .Some(id) {
+        return .Some(id.to_u32())
+    }
+    .None
+}
+
+@inline(always)
+priv fn r_bump_tex(mut st: State, tid: u32, uname: str) {
+    if st.txn_active {
+        st.txn_bumps.push((tid, uname.clone()))
+    } else {
+        bump_tex_ref(mut st, tid, uname)
+    }
+}
+
+@inline(always)
+priv fn r_bump_uniform_texture(mut st: State, v: [u8], c0: u8, uname: str) fails { std.json.Bad } {
+    let n = v.len()
+    if (c0 >= 48 && c0 <= 57) || c0 == 45 {
+        if gprof.parser.texwalk.token_u64(v, 0, n) is .Some(unit_idx) {
+            if st.bound_textures.lookup(unit_idx.to_u32()) is .Some(tid) {
+                r_bump_tex(mut st, tid, uname)
+            }
+        }
+    } else if c0 == 123 {
+        if r_spektor_id(v, 0, n)? is .Some(tid) {
+            r_bump_tex(mut st, tid, uname)
+        }
+    }
+}
+
+priv fn r_process_uniform_value(mut st: State, v: [u8], uname: str, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let n = v.len()
+    if n == 0 { return }
+    let c0 = v[0]
+    if st.tex_scan && (c0 == 123 || c0 == 91) {
+        r_tex_collect_slice(mut st, v)?
+    }
+    if !want_draw { return }
+    if uname == "glowColor" {
+        if c0 == 91 {
+            if r_glow_color(v)? is .Some(gc) {
+                probe.glow_color = .Some(gc)
+            }
+        }
+    } else if uname == "world" {
+        if c0 == 91 {
+            if r_world_position(v)? is .Some(wp) {
+                probe.world_position = .Some(wp)
+            }
+        }
+    }
+    if contains_emissive(uname) && c0 == 123 {
+        probe.has_emissive = true
+    }
+    r_bump_uniform_texture(mut st, v, c0, uname)?
+}
+
+priv fn scan_shader_source_raw(b: [u8], s: u64, e: u64, want_defines: bool) -> (str, Vec<str>) fails { std.json.Bad } {
+    // Fast path: every escape in the string is `\n` (no other backslash escapes).
+    let p = s
+    let ls = s
+    while p < e {
+        let c = b[p]
+        if c == 92 {
+            if p + 1 < e && b[p + 1] == 110 {
+                p += 2
+            } else {
+                // Fall back to decoding the whole source for any other escape.
+                let src = r_decode_quoted(b, s - 1, e + 1)?
+                return scan_shader_source(src, want_defines)
+            }
+        } else if c == 10 {
+            p += 1
+        } else {
+            p += 1
+        }
+    }
+    let shader_name: str = "unknown"
+    let defines: Vec<str> = []
+    p = s
+    ls = s
+    while p < e {
+        let c = b[p]
+        if c == 92 {
+            // only `\n` reaches here
+            if p > ls {
+                r_shader_line(b, ls, p, want_defines, mut shader_name, mut defines)
+            }
+            p += 2
+            ls = p
+        } else if c == 10 {
+            if p > ls {
+                r_shader_line(b, ls, p, want_defines, mut shader_name, mut defines)
+            }
+            p += 1
+            ls = p
+        } else {
+            p += 1
+        }
+    }
+    if e > ls {
+        r_shader_line(b, ls, e, want_defines, mut shader_name, mut defines)
+    }
+    (shader_name, defines)
+}
+
+priv fn r_line_has_shader_name(b: [u8], s: u64, e: u64) -> bool {
+    let pat = "#define SHADER_NAME"
+    let plen = pat.len()
+    if e < s || e - s < plen { return false }
+    let lim = e - plen
+    let i = s
+    while i <= lim {
+        if b[i] == 35 && r_match_at(b, i, pat) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn r_match_at(b: [u8], i: u64, pat: str) -> bool {
+    let n = pat.len()
+    let k = 0
+    while k < n {
+        if b[i + k] != pat.byte(k) { return false }
+        k += 1
+    }
+    true
+}
+
+priv fn r_line_starts_define(b: [u8], s: u64, e: u64) -> bool {
+    return r_match_at(b, s, "#define ")
+}
+
+priv fn r_shader_line(b: [u8], s: u64, e: u64, want_defines: bool, mut shader_name: str, mut defines: Vec<str>) {
+    if r_line_has_shader_name(b, s, e) {
+        let line = std.text.from_utf8_lossy(b[s..e])
+        shader_name = remove_all(line, "#define SHADER_NAME").trim()
+    } else if e - s >= 8 && r_line_starts_define(b, s, e) {
+        if want_defines {
+            let line = std.text.from_utf8_lossy(b[s..e])
+            defines.push(line.trim())
+        }
+    }
+}
+
+priv fn r_parse_texture_object(mut st: State, b: [u8], i: u64, n: u64, depth: u64) -> u64 fails { std.json.Bad } {
+    let p = r_skip_ws(b, i + 1, n)
+    if p < n && b[p] == 125 { return p + 1 }
+    let cur = p
+    let visual_seen = false
+    let done = false
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        let ve = r_skip_value(b, vs, n, depth + 1)?
+        if !visual_seen && r_key_eq(b, ks, key_e, "visual") {
+            visual_seen = true
+            let rb = b[vs..ve]
+            if rb.len() > 1 && std.bytes.find_byte(rb, 1, rb.len(), 123) < rb.len() {
+                r_tex_collect_slice(mut st, rb)?
+            }
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        if closed { return np }
+        cur = np
+    }
+    cur
+}
+
+priv fn r_uniform_named_field(b: [u8], vs: u64, n: u64, depth: u64, seen: bool, expected: str) -> (u64, bool, Option<str>) fails { std.json.Bad } {
+    if !seen {
+        let (ni, v) = r_optional_string(b, vs, n, expected)?
+        return (ni, true, v)
+    }
+    (r_skip_value(b, vs, n, depth + 1)?, seen, .None)
+}
+
+priv fn r_uniform_value_field(mut st: State, b: [u8], vs: u64, n: u64, depth: u64, uname: str, name_seen: bool, want_draw: bool, mut probe: DrawProbe) -> (u64, bool) fails { std.json.Bad } {
+    if b[vs] == 110 {
+        return (r_prim_end(b, vs, n)?, false)
+    }
+    let ve = r_skip_value(b, vs, n, depth + 1)?
+    if want_draw && !name_seen {
+        return (ve, true)
+    }
+    r_process_uniform_value(mut st, b[vs..ve], uname, want_draw, mut probe)?
+    (ve, false)
+}
+
+priv fn r_uniform_texture_field(mut st: State, b: [u8], vs: u64, n: u64, depth: u64) -> u64 fails { std.json.Bad } {
+    if b[vs] == 123 {
+        return r_parse_texture_object(mut st, b, vs, n, depth + 1)?
+    } else if b[vs] == 110 {
+        return r_prim_end(b, vs, n)?
+    }
+    fail std.json.Bad { at: vs, expected: "uniform texture", found: .Other }
+}
+
+priv fn r_uniform_sampler_list(mut probe: DrawProbe, want_draw: bool, utype: str, uname: str) {
+    if want_draw && utype.contains("SAMPLER") {
+        probe.samplers.push(uname.clone())
+    }
+}
+
+priv fn r_flush_deferred_uniforms(mut st: State, b: [u8], uname: str, want_draw: bool, mut probe: DrawProbe, deferred: Vec<(u64, u64)>) fails { std.json.Bad } {
+    for pair in deferred {
+        let ds = pair.0
+        let de = pair.1
+        r_process_uniform_value(mut st, b[ds..de], uname, want_draw, mut probe)?
+    }
+}
+
+priv fn r_uniform_object(mut st: State, b: [u8], i: u64, n: u64, depth: u64, want_draw: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    let p = r_skip_ws(b, i + 1, n)
+    if p < n && b[p] == 125 { return p + 1 }
+    let cur = p
+    let uname: str = ""
+    let utype: str = ""
+    let name_seen = false
+    let type_seen = false
+    let deferred: Vec<(u64, u64)> = []
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        let ve: u64 = 0
+        if r_key_eq(b, ks, key_e, "name") {
+            let (ni, s, v) = r_uniform_named_field(b, vs, n, depth, name_seen, "uniform name")?
+            ve = ni
+            name_seen = s
+            if v is .Some(x) { uname = x }
+        } else if r_key_eq(b, ks, key_e, "type") {
+            let (ni, s, v) = r_uniform_named_field(b, vs, n, depth, type_seen, "uniform type")?
+            ve = ni
+            type_seen = s
+            if v is .Some(x) { utype = x }
+        } else if r_key_eq(b, ks, key_e, "value") {
+            let (ni, defer) = r_uniform_value_field(mut st, b, vs, n, depth, uname, name_seen, want_draw, mut probe)?
+            ve = ni
+            if defer { deferred.push((vs, ve)) }
+        } else if r_key_eq(b, ks, key_e, "location") {
+            ve = r_collect_or_skip(mut st, b, vs, n, depth + 1)?
+        } else if r_key_eq(b, ks, key_e, "texture") {
+            ve = r_uniform_texture_field(mut st, b, vs, n, depth)?
+        } else {
+            ve = r_skip_value(b, vs, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        cur = np
+        if closed { break }
+    }
+    r_uniform_sampler_list(mut probe, want_draw, utype, uname)
+    r_flush_deferred_uniforms(mut st, b, uname, want_draw, mut probe, deferred)?
+    cur
+}
+
+priv fn r_uniforms(mut st: State, b: [u8], vs: u64, n: u64, depth: u64, want_draw: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    let q = r_skip_ws(b, vs + 1, n)
+    if q < n && b[q] == 93 { return q + 1 }
+    let p = q
+    while true {
+        if p >= n { fail r_bad(p) }
+        probe.uniform_count += 1
+        let ve = if b[p] == 123 {
+            r_uniform_object(mut st, b, p, n, depth + 1, want_draw, mut probe)?
+        } else {
+            r_skip_value(b, p, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 93)?
+        if closed { return np }
+        p = np
+    }
+    p
+}
+
+@inline(always)
+priv fn r_apply_position_probe(mut probe: DrawProbe, aname: str, blen: u64) {
+    if aname == "position" {
+        probe.vertex_buffer_bytes = blen
+        probe.vertex_count_estimate = blen / 12
+    }
+}
+
+priv fn r_read_buffer_length(b: [u8], vs: u64, n: u64, depth: u64) -> (u64, Option<u64>) fails { std.json.Bad } {
+    let kind_c = b[vs]
+    if (kind_c >= 48 && kind_c <= 57) || kind_c == 45 {
+        let ve = r_prim_end(b, vs, n)?
+        return (ve, gprof.parser.texwalk.token_u64(b, vs, ve))
+    }
+    (r_skip_value(b, vs, n, depth + 1)?, .None)
+}
+
+priv fn r_attribute_object(mut st: State, b: [u8], i: u64, n: u64, depth: u64, want_draw: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    let p = r_skip_ws(b, i + 1, n)
+    if p < n && b[p] == 125 { return p + 1 }
+    let cur = p
+    let aname: str = ""
+    let blen: u64 = 0
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        let ve: u64 = 0
+        if r_key_eq(b, ks, key_e, "bufferBinding") {
+            ve = r_collect_or_skip(mut st, b, vs, n, depth + 1)?
+        } else if want_draw && r_key_eq(b, ks, key_e, "name") {
+            if b[vs] == 34 {
+                ve = r_skip_string(b, vs, n)?
+                aname = r_decode_quoted(b, vs, ve)?
+            } else {
+                ve = r_skip_value(b, vs, n, depth + 1)?
+            }
+        } else if want_draw && r_key_eq(b, ks, key_e, "bufferLength") {
+            let (e2, v) = r_read_buffer_length(b, vs, n, depth)?
+            ve = e2
+            if v is .Some(x) { blen = x }
+        } else {
+            ve = r_skip_value(b, vs, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        cur = np
+        if closed { break }
+    }
+    if want_draw {
+        r_apply_position_probe(mut probe, aname, blen)
+    }
+    cur
+}
+
+priv fn r_attributes(mut st: State, b: [u8], vs: u64, n: u64, depth: u64, want_draw: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    let q = r_skip_ws(b, vs + 1, n)
+    if q < n && b[q] == 93 { return q + 1 }
+    let p = q
+    while true {
+        if p >= n { fail r_bad(p) }
+        let ve = if b[p] == 123 {
+            r_attribute_object(mut st, b, p, n, depth + 1, want_draw, mut probe)?
+        } else {
+            r_skip_value(b, p, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 93)?
+        if closed { return np }
+        p = np
+    }
+    p
+}
+
+priv fn r_shader_object(b: [u8], i: u64, n: u64, depth: u64, want_defines: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    let p = r_skip_ws(b, i + 1, n)
+    if p < n && b[p] == 125 { return p + 1 }
+    let cur = p
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        let ve: u64 = 0
+        if r_key_eq(b, ks, key_e, "source") {
+            if b[vs] == 34 {
+                ve = r_skip_string(b, vs, n)?
+                let (sname, defs) = scan_shader_source_raw(b, vs + 1, ve - 1, want_defines)?
+                probe.shader_name = sname
+                probe.defines = defs
+            } else if b[vs] == 110 {
+                ve = r_prim_end(b, vs, n)?
+            } else {
+                fail std.json.Bad { at: vs, expected: "shader source", found: .Other }
+            }
+        } else {
+            ve = r_skip_value(b, vs, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        if closed { return np }
+        cur = np
+    }
+    cur
+}
+
+priv fn r_shaders(b: [u8], vs: u64, n: u64, depth: u64, want_draw: bool, want_defines: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    if !want_draw {
+        return r_skip_value(b, vs, n, depth)?
+    }
+    let q = r_skip_ws(b, vs + 1, n)
+    if q < n && b[q] == 93 { return q + 1 }
+    let p = q
+    let first = true
+    while true {
+        if p >= n { fail r_bad(p) }
+        let ve: u64 = 0
+        if first {
+            first = false
+            if b[p] == 123 {
+                ve = r_shader_object(b, p, n, depth + 1, want_defines, mut probe)?
+            } else if b[p] == 110 {
+                ve = r_prim_end(b, p, n)?
+            } else {
+                fail std.json.Bad { at: p, expected: "shader object", found: .Other }
+            }
+        } else {
+            ve = r_skip_value(b, p, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 93)?
+        if closed { return np }
+        p = np
+    }
+    p
+}
+
+priv fn r_is_collect_key(b: [u8], ks: u64, ke: u64) -> bool {
+    r_key_eq(b, ks, ke, "elementArray")
+        || r_key_eq(b, ks, ke, "frameBuffer")
+        || r_key_eq(b, ks, ke, "transformFeedbacks")
+        || r_key_eq(b, ks, ke, "uniformBlocks")
+        || r_key_eq(b, ks, ke, "programStatus")
+}
+
+priv fn r_uniforms_field(mut st: State, b: [u8], vs: u64, n: u64, depth: u64, want_draw: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    if b[vs] == 91 {
+        return r_uniforms(mut st, b, vs, n, depth + 1, want_draw, mut probe)?
+    } else if b[vs] == 110 {
+        return r_prim_end(b, vs, n)?
+    }
+    fail std.json.Bad { at: vs, expected: "uniforms array", found: .Other }
+}
+
+priv fn r_attributes_field(mut st: State, b: [u8], vs: u64, n: u64, depth: u64, want_draw: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    if b[vs] == 91 {
+        return r_attributes(mut st, b, vs, n, depth + 1, want_draw, mut probe)?
+    } else if b[vs] == 110 {
+        return r_prim_end(b, vs, n)?
+    }
+    fail std.json.Bad { at: vs, expected: "attributes array", found: .Other }
+}
+
+priv fn r_shaders_field(b: [u8], vs: u64, n: u64, depth: u64, want_draw: bool, want_defines: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    if b[vs] == 91 {
+        return r_shaders(b, vs, n, depth + 1, want_draw, want_defines, mut probe)?
+    } else if b[vs] == 110 {
+        return r_prim_end(b, vs, n)?
+    }
+    fail std.json.Bad { at: vs, expected: "shaders array", found: .Other }
+}
+
+priv fn r_walk_drawcall(mut st: State, b: [u8], i: u64, n: u64, depth: u64, want_draw: bool, want_defines: bool, mut probe: DrawProbe) -> u64 fails { std.json.Bad } {
+    let p = r_skip_ws(b, i + 1, n)
+    if p < n && b[p] == 125 { return p + 1 }
+    let cur = p
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        let ve: u64 = 0
+        if r_key_eq(b, ks, key_e, "uniforms") {
+            ve = r_uniforms_field(mut st, b, vs, n, depth, want_draw, mut probe)?
+        } else if r_key_eq(b, ks, key_e, "attributes") {
+            ve = r_attributes_field(mut st, b, vs, n, depth, want_draw, mut probe)?
+        } else if r_key_eq(b, ks, key_e, "shaders") {
+            ve = r_shaders_field(b, vs, n, depth, want_draw, want_defines, mut probe)?
+        } else if r_is_collect_key(b, ks, key_e) {
+            ve = r_collect_or_skip(mut st, b, vs, n, depth + 1)?
+        } else {
+            ve = r_skip_value(b, vs, n, depth + 1)?
+        }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        cur = np
+        if closed { break }
+    }
+    cur
+}
+
+priv const MAX_CMD_KEYS: u64 = 24
+
+priv struct KeyTrack {
+    key_s: [u64; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    key_e: [u64; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    key_n: u64 = 0
+}
+
+priv struct CmdScan {
+    ok: bool = true
+    name_s: u64 = 0
+    name_e: u64 = 0
+    has_name: bool = false
+    args_s: u64 = 0
+    args_e: u64 = 0
+    args_kind: u64 = 0
+    text_s: u64 = 0
+    text_e: u64 = 0
+    text_kind: u64 = 0
+    stack_s: u64 = 0
+    stack_e: u64 = 0
+    stack_kind: u64 = 0
+    draw_s: u64 = 0
+    draw_e: u64 = 0
+    draw_kind: u64 = 0
+    vis_s: u64 = 0
+    vis_e: u64 = 0
+    has_vis: bool = false
+}
+
+priv fn r_key_slice_eq(b: [u8], s1: u64, e1: u64, s2: u64, e2: u64) -> bool {
+    if e1 - s1 != e2 - s2 { return false }
+    let len = e1 - s1
+    let i: u64 = 0
+    while i < len {
+        if b[s1 + i] != b[s2 + i] { return false }
+        i += 1
+    }
+    true
+}
+
+// Rejects escaped keys, duplicate top-level keys and objects with too many fields:
+// the Cursor fallback keeps the exact serde semantics (last/first duplicate handling).
+priv fn r_scan_key(b: [u8], ks: u64, ke: u64, mut kt: KeyTrack) -> bool {
+    let i = ks
+    while i < ke {
+        if b[i] == 92 {
+            return false
+        }
+        i += 1
+    }
+    let k: u64 = 0
+    while k < kt.key_n {
+        if r_key_slice_eq(b, ks, ke, kt.key_s[k], kt.key_e[k]) {
+            return false
+        }
+        k += 1
+    }
+    if kt.key_n >= MAX_CMD_KEYS {
+        return false
+    }
+    kt.key_s[kt.key_n] = ks
+    kt.key_e[kt.key_n] = ke
+    kt.key_n += 1
+    true
+}
+
+// Validates an array of strings without decoding them; false means "fallback to slow".
+priv fn r_validate_stack_array(b: [u8], vs: u64, n: u64) -> (u64, bool) fails { std.json.Bad } {
+    let q = r_skip_ws(b, vs + 1, n)
+    if q < n && b[q] == 93 { return (q + 1, true) }
+    let p = q
+    while true {
+        if p >= n || b[p] != 34 { return (p, false) }
+        let e = r_skip_string(b, p, n)?
+        let se = r_skip_ws(b, e, n)
+        if se >= n { fail r_bad(se) }
+        if b[se] == 44 {
+            p = r_skip_ws(b, se + 1, n)
+        } else if b[se] == 93 {
+            return (se + 1, true)
+        } else {
+            fail r_bad(se)
+        }
+    }
+    (p, false)
+}
+
+priv fn r_scan_field(mut sp: CmdScan, b: [u8], ks: u64, ke: u64, vs: u64, n: u64) -> u64 fails { std.json.Bad } {
+    if r_key_eq(b, ks, ke, "name") {
+        if b[vs] != 34 {
+            sp.ok = false
+            return vs
+        }
+        let e = r_skip_string(b, vs, n)?
+        sp.name_s = vs
+        sp.name_e = e
+        sp.has_name = true
+        return e
+    } else if r_key_eq(b, ks, ke, "commandArguments") {
+        if b[vs] == 91 {
+            let e = r_skip_value(b, vs, n, 1)?
+            sp.args_s = vs
+            sp.args_e = e
+            sp.args_kind = 1
+            return e
+        } else if b[vs] == 110 {
+            let e = r_prim_end(b, vs, n)?
+            sp.args_kind = 2
+            return e
+        }
+        sp.ok = false
+        return vs
+    } else if r_key_eq(b, ks, ke, "text") {
+        if b[vs] == 34 {
+            let e = r_skip_string(b, vs, n)?
+            sp.text_s = vs
+            sp.text_e = e
+            sp.text_kind = 1
+            return e
+        } else if b[vs] == 110 {
+            let e = r_prim_end(b, vs, n)?
+            sp.text_kind = 2
+            return e
+        }
+        sp.ok = false
+        return vs
+    } else if r_key_eq(b, ks, ke, "stackTrace") {
+        if b[vs] == 91 {
+            let (e, valid) = r_validate_stack_array(b, vs, n)?
+            if !valid {
+                sp.ok = false
+                return vs
+            }
+            sp.stack_s = vs
+            sp.stack_e = e
+            sp.stack_kind = 1
+            return e
+        } else if b[vs] == 110 {
+            let e = r_prim_end(b, vs, n)?
+            sp.stack_kind = 2
+            return e
+        }
+        sp.ok = false
+        return vs
+    } else if r_key_eq(b, ks, ke, "DrawCall") {
+        if b[vs] == 123 {
+            let e = r_skip_value(b, vs, n, 1)?
+            sp.draw_s = vs
+            sp.draw_e = e
+            sp.draw_kind = 1
+            return e
+        } else if b[vs] == 110 {
+            let e = r_prim_end(b, vs, n)?
+            sp.draw_kind = 2
+            return e
+        }
+        sp.ok = false
+        return vs
+    } else if r_key_eq(b, ks, ke, "VisualState") {
+        let e = r_skip_value(b, vs, n, 1)?
+        sp.vis_s = vs
+        sp.vis_e = e
+        sp.has_vis = true
+        return e
+    }
+    r_skip_value(b, vs, n, 1)?
+}
+
+priv fn r_scan_command(b: [u8], p: u64, n: u64, mut sp: CmdScan) fails { std.json.Bad } {
+    if p >= n || b[p] != 123 {
+        sp.ok = false
+        return
+    }
+    let q = r_skip_ws(b, p + 1, n)
+    if q < n && b[q] == 125 { return }
+    let cur = q
+    let kt = KeyTrack {}
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        if !r_scan_key(b, ks, key_e, mut kt) {
+            sp.ok = false
+            return
+        }
+        if vs >= n { fail r_bad(vs) }
+        let ve = r_scan_field(mut sp, b, ks, key_e, vs, n)?
+        if !sp.ok { return }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        cur = np
+        if closed { return }
+    }
+}
+
+// Picks the span-ordered field to process next: text, stack, draw or visual state.
+@inline(always)
+priv fn r_pick_cmd_field(sp: CmdScan, done_text: bool, done_stack: bool, done_draw: bool, done_vis: bool) -> u64 {
+    let kind: u64 = 0
+    let pos: u64 = 0
+    let have = false
+    if sp.text_kind != 0 && !done_text {
+        kind = 1
+        pos = sp.text_s
+        have = true
+    }
+    if sp.stack_kind != 0 && !done_stack && (!have || sp.stack_s < pos) {
+        kind = 2
+        pos = sp.stack_s
+        have = true
+    }
+    if sp.draw_kind != 0 && !done_draw && (!have || sp.draw_s < pos) {
+        kind = 3
+        pos = sp.draw_s
+        have = true
+    }
+    if sp.has_vis && !done_vis && (!have || sp.vis_s < pos) {
+        kind = 4
+    }
+    kind
+}
+
+@inline(always)
+priv fn r_apply_text_field(mut text: str, b: [u8], sp: CmdScan, need_text: bool) fails { std.json.Bad } {
+    if sp.text_kind == 1 && need_text {
+        text = r_decode_quoted(b, sp.text_s, sp.text_e)?
+    }
+}
+
+@inline(always)
+priv fn r_apply_stack_field(mut stack: Vec<str>, b: [u8], n: u64, sp: CmdScan, need_stack: bool) fails { std.json.Bad } {
+    if sp.stack_kind == 1 && need_stack {
+        let (_, parsed) = r_parse_stack(b, sp.stack_s, n)?
+        stack = parsed
+    }
+}
+
+@inline(always)
+priv fn r_apply_draw_field(mut st: State, b: [u8], n: u64, sp: CmdScan, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    if sp.draw_kind == 1 {
+        let want_defs = want_draw_defines(st, want_draw)
+        let _ = r_walk_drawcall(mut st, b, sp.draw_s, n, 2, want_draw, want_defs, mut probe)?
+    }
+}
+
+@inline(always)
+priv fn r_apply_vis_field(mut st: State, b: [u8], n: u64, sp: CmdScan) fails { std.json.Bad } {
+    if st.tex_scan && (b[sp.vis_s] == 123 || b[sp.vis_s] == 91) {
+        let _ = r_tex_collect_value(mut st, b, sp.vis_s, n)?
+    }
+}
+
+priv fn r_process_command_fields(mut st: State, b: [u8], n: u64, sp: CmdScan, want_draw: bool, need_text: bool, need_stack: bool, mut stack: Vec<str>, mut text: str, mut probe: DrawProbe) fails { std.json.Bad } {
+    let done_text = false
+    let done_stack = false
+    let done_draw = false
+    let done_vis = false
+    let remaining: u64 = 0
+    if sp.text_kind != 0 { remaining += 1 }
+    if sp.stack_kind != 0 { remaining += 1 }
+    if sp.draw_kind != 0 { remaining += 1 }
+    if sp.has_vis { remaining += 1 }
+    while remaining > 0 {
+        let kind = r_pick_cmd_field(sp, done_text, done_stack, done_draw, done_vis)
+        if kind == 1 {
+            r_apply_text_field(mut text, b, sp, need_text)?
+            done_text = true
+        } else if kind == 2 {
+            r_apply_stack_field(mut stack, b, n, sp, need_stack)?
+            done_stack = true
+        } else if kind == 3 {
+            r_apply_draw_field(mut st, b, n, sp, want_draw, mut probe)?
+            done_draw = true
+        } else if kind == 4 {
+            r_apply_vis_field(mut st, b, n, sp)?
+            done_vis = true
+        }
+        remaining -= 1
+    }
+}
+
+priv fn spektor_id(c: std.json.Cursor) -> Option<u32> fails { std.json.Bad } {
+    if obj_field(c, "__SPECTOR_Object_TAG")? is .Some(tag) {
+        if obj_field(tag, "id")? is .Some(idv) {
+            if c_u64(idv)? is .Some(id) { return .Some(id.to_u32()) }
+        }
+    }
+    .None
+}
+
+priv fn arr_f64(c: std.json.Cursor, i: u64, fallback: f64) -> f64 fails { std.json.Bad } {
+    if idx_opt(c, i)? is .Some(v) {
+        if c_f64(v)? is .Some(x) { return x }
+    }
+    fallback
+}
+
+priv fn parse_stack_trace(sc: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let it = sc
+    while it.next_elem()? is .Some(el) {
+        out.push(el.as_str()?)
+    }
+    out
+}
+
+priv fn first_stack_frame(frames: Vec<str>) -> Option<str> {
+    if frames.len() > 0 {
+        .Some(frames[0].clone())
+    } else {
+        .None
+    }
+}
+
+priv fn stack_component_of(frames: Vec<str>) -> Option<str> {
+    let first: Option<str> = .None
+    let seen_first = false
+    for frame in frames {
+        if !seen_first {
+            first = .Some(frame.clone())
+            seen_first = true
+        }
+        if frame.contains("ThinGlowLayer") {
+            return .Some("ThinGlowLayer")
+        } else if frame.contains("Mesh._") || frame.contains("Mesh.") {
+            return .Some("Mesh")
+        } else if frame.contains("Particle") {
+            return .Some("ParticleSystem")
+        } else if frame.contains("Procedural") {
+            return .Some("ProceduralTexture")
+        } else if frame.contains("Scene.") {
+            return .Some("Scene")
+        }
+    }
+    if first is .Some(f) {
+        let cut = try { f.find("(")? } catch { std.NotFound { .. } => f.len() }
+        return .Some(f[..cut].trim())
+    }
+    .None
+}
+
+priv fn hex_u32(v: u32) -> str {
+    if v == 0 { return "0" }
+    let digits = "0123456789ABCDEF"
+    let out: str = ""
+    let div: u32 = 268_435_456
+    let started = false
+    while div > 0 {
+        let d = (v / div) % 16
+        if d != 0 || started || div == 1 {
+            started = true
+            out.push(digits[d..d + 1])
+        }
+        div /= 16
+    }
+    out
+}
+
+priv fn lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn contains_emissive(s: str) -> bool {
+    let n = s.len()
+    if n < 8 { return false }
+    let i: u64 = 0
+    while i + 8 <= n {
+        if lower_byte(s.byte(i)) == 'e'
+            && lower_byte(s.byte(i + 1)) == 'm'
+            && lower_byte(s.byte(i + 2)) == 'i'
+            && lower_byte(s.byte(i + 3)) == 's'
+            && lower_byte(s.byte(i + 4)) == 's'
+            && lower_byte(s.byte(i + 5)) == 'i'
+            && lower_byte(s.byte(i + 6)) == 'v'
+            && lower_byte(s.byte(i + 7)) == 'e' {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+// `line.replace(pat, "")` (all occurrences removed).
+priv fn remove_all(s: str, pat: str) -> str {
+    let out: str = ""
+    let plen = pat.len()
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        if std.text.find_sub_in(s, i, n, pat) is .Some(pos) {
+            out.push(s[i..pos])
+            i = pos + plen
+        } else {
+            out.push(s[i..n])
+            i = n
+        }
+    }
+    out
+}
+
+priv fn scan_shader_source(src: str, want_defines: bool) -> (str, Vec<str>) {
+    let shader_name: str = "unknown"
+    let defines: Vec<str> = []
+    let n = src.len()
+    let i: u64 = 0
+    while i < n {
+        let start = i
+        let end = start
+        while end < n && src.byte(end) != '\n' { end += 1 }
+        let lend = end
+        if lend > start && src.byte(lend - 1) == '\r' { lend -= 1 }
+        let line = src[start..lend]
+        if line.contains("#define SHADER_NAME") {
+            shader_name = remove_all(line, "#define SHADER_NAME").trim()
+        } else if line.starts_with("#define ") {
+            if want_defines { defines.push(line.trim()) }
+        }
+        i = if end < n { end + 1 } else { end }
+    }
+    (shader_name, defines)
+}
+
+priv fn bracket_size(txt: str) -> u64 {
+    let pos = try { txt.find("[..(")? } catch { std.NotFound { .. } => return 0 }
+    let tail = txt[pos..]
+    let rel = try { tail.find(")..]")? } catch { std.NotFound { .. } => return 0 }
+    let from = pos + 4
+    let to = pos + rel
+    if to < from || to > txt.len() { return 0 }
+    let num_str = txt[from..to]
+    let n = try { std.num.parse_u64(num_str)? } catch {
+        std.Malformed { .. } => return 0
+        std.Overflow { .. } => return 0
+    }
+    n.wrapping_mul(4)
+}
+
+priv fn uniform_bytes_for(name: str) -> u64 {
+    if name.contains("Matrix4") {
+        64
+    } else if name.contains("Matrix3") {
+        36
+    } else if name.contains("Matrix2") || name.ends_with("4f") || name.ends_with("4i") || name.ends_with("4ui") || name.ends_with("4fv") || name.ends_with("4iv") {
+        16
+    } else if name.ends_with("3f") || name.ends_with("3i") || name.ends_with("3ui") || name.ends_with("3fv") || name.ends_with("3iv") {
+        12
+    } else if name.ends_with("2f") || name.ends_with("2i") || name.ends_with("2ui") || name.ends_with("2fv") || name.ends_with("2iv") {
+        8
+    } else {
+        4
+    }
+}
+
+priv fn fbo_name_of(args: Option<std.json.Cursor>) -> str fails { std.json.Bad } {
+    if arg_cursor(args, 1)? is .Some(second) {
+        if obj_field(second, "__SPECTOR_Object_TAG")? is .Some(tag) {
+            if obj_field(tag, "displayText")? is .Some(dt) {
+                if c_str(dt)? is .Some(s) { return s }
+            }
+            if obj_field(tag, "id")? is .Some(idv) {
+                if c_u64(idv)? is .Some(id) { return "FBO_${id}" }
+            }
+            return "Unknown FBO"
+        }
+        return "Default Backbuffer"
+    }
+    "Default Backbuffer"
+}
+
+priv fn new_pass(index: u64, move fbo: str, move pass_type: str, start_command: u64, viewport: gprof.model.Rect, scissor: gprof.model.ScissorState, drawing_buffer: (u32, u32)) -> gprof.model.RenderPassItem {
+    let p = gprof.model.RenderPassItem.new()
+    p.pass_index = index
+    p.fbo_name = fbo
+    p.pass_type = pass_type
+    p.start_command = start_command
+    p.viewport_width = .Some(viewport.width)
+    p.viewport_height = .Some(viewport.height)
+    p.drawing_buffer = drawing_buffer
+    p.scissor = if scissor.enabled { .Some(scissor) } else { .None }
+    p.vram_bytes = viewport.width.to_u64().wrapping_mul(viewport.height.to_u64()).wrapping_mul(8)
+    p
+}
+
+priv fn classify_pass(fbo: str, shaders: Vec<str>) -> str {
+    let lowered: str = ""
+    let first = true
+    for s in shaders {
+        if !first { lowered.push(" ") }
+        lowered.push(std.text.lower(s))
+        first = false
+    }
+    if lowered.contains("procedural") {
+        "Procedural / VAT Animation"
+    } else if lowered.contains("glowmapgeneration") {
+        "GlowLayer Generation"
+    } else if lowered.contains("kernelblur") {
+        "Gaussian / Kernel Blur"
+    } else if fbo.contains("Default") {
+        if lowered.contains("layer") && !lowered.contains("pbr") {
+            "UI / 2D Canvas Layer"
+        } else if shaders.len() <= 3 && lowered.contains("pbr") {
+            "Overlay / Weapon Camera"
+        } else {
+            "Main Scene (Color + Depth)"
+        }
+    } else {
+        "Offscreen RenderTarget (${fbo})"
+    }
+}
+
+priv fn reorder_by_hash(entries: Vec<(u32, u64)>, entry_order: Vec<u64>) -> Vec<(u32, u64)> {
+    let ordered: Vec<(u32, u64)> = []
+    for idx in entry_order {
+        ordered.push(entries[idx])
+    }
+    ordered
+}
+
+priv fn compile_programs(move program_draw_counts: Map<u32, u64>, move program_shaders: Map<u32, (str, Vec<str>)>) -> Vec<gprof.model.ProgramItem> {
+    let programs: Vec<gprof.model.ProgramItem> = []
+    let shaders = program_shaders
+
+    // Rust iterates `FxHashMap<u32, usize>` in hash-table order; reorder the insertion-ordered
+    // entries to match before the stable draw-count sort.
+    let entries = Map.into_entries(move program_draw_counts)
+    let entry_hashes: Vec<u64> = []
+    for entry in entries {
+        let h = gprof.hash_order.Fx.new()
+        let h = gprof.hash_order.Fx.write_u32(mut h, entry.0)
+        entry_hashes.push(gprof.hash_order.Fx.finish(h))
+    }
+    let entry_order = gprof.hash_order.order_hashes(entry_hashes)
+    let entries = reorder_by_hash(entries, entry_order)
+
+    for entry in move entries {
+        let pid = entry.0
+        let cnt = entry.1
+        let sname: str = "unknown"
+        let defs: Vec<str> = []
+        match shaders.remove(pid) {
+            .Some(pair) => {
+                sname = pair.0
+                defs = pair.1
+            }
+            .None => ()
+        }
+        let p = gprof.model.ProgramItem.new()
+        p.id = pid
+        p.draw_count = cnt
+        p.shader_name = sname
+        p.defines = defs
+        p.is_pbr = p.shader_name.contains("pbr")
+        programs.push(move p)
+    }
+    programs.sort_by { a, b => b.draw_count.cmp(a.draw_count) }
+    programs
+}
+
+// ---------------------------------------------------------------------------
+// DrawCall walk: texture discovery (Rust `Cmd::collect_textures`) plus the
+// draw-only uniform/attribute/shader extraction, in one pass over each array.
+// ---------------------------------------------------------------------------
+
+priv struct DrawProbe {
+    shader_name: str = "unknown"
+    defines: Vec<str> = []
+    glow_color: Option<[f32; 4]> = .None
+    world_position: Option<[f32; 3]> = .None
+    has_emissive: bool = false
+    uniform_count: u64 = 0
+    samplers: Vec<str> = []
+    vertex_buffer_bytes: u64 = 0
+    vertex_count_estimate: u64 = 0
+}
+
+priv fn bump_tex_ref(mut st: State, tid: u32, uname: str) {
+    let c = st.tex_draw_counts.lookup(tid) ?? 0
+    st.tex_draw_counts.insert(tid, c + 1)
+    let log = st.tex_uniform_names.take_or(tid, gprof.parser.textures.NameLog.new())
+    if log.names.contains(uname) {
+        let last = log.gaps.len() - 1
+        log.gaps[last] = log.gaps[last] + 1
+    } else {
+        log.names.push(uname.clone())
+        log.gaps.push(0)
+    }
+    st.tex_uniform_names.insert(tid, move log)
+}
+
+priv fn collect_if_container(c: std.json.Cursor, mut st: State) fails { std.json.Bad } {
+    if !st.tex_scan {
+        return
+    }
+    let k = c.kind()?
+    if k is .Object | .Array {
+        gprof.parser.texwalk.collect(c.raw()?, mut st.raw_textures)?
+    }
+}
+
+priv fn cursor_glow_color(vc: std.json.Cursor) -> Option<[f32; 4]> fails { std.json.Bad } {
+    if idx_opt(vc, 2)? is .Some(_) {
+        let r = arr_f64(vc, 0, 0.0)?.to_f32()
+        let g = arr_f64(vc, 1, 0.0)?.to_f32()
+        let b = arr_f64(vc, 2, 0.0)?.to_f32()
+        let a = arr_f64(vc, 3, 1.0)?.to_f32()
+        return .Some([r, g, b, a])
+    }
+    .None
+}
+
+priv fn cursor_world_position(vc: std.json.Cursor) -> Option<[f32; 3]> fails { std.json.Bad } {
+    if idx_opt(vc, 15)? is .Some(_) {
+        let x = arr_f64(vc, 12, 0.0)?.to_f32()
+        let y = arr_f64(vc, 13, 0.0)?.to_f32()
+        let z = arr_f64(vc, 14, 0.0)?.to_f32()
+        return .Some([x, y, z])
+    }
+    .None
+}
+
+priv fn bump_uniform_texture(mut st: State, vc: std.json.Cursor, uname: str) fails { std.json.Bad } {
+    if c_u64(vc)? is .Some(unit_idx) {
+        if st.bound_textures.lookup(unit_idx.to_u32()) is .Some(tid) {
+            bump_tex_ref(mut st, tid, uname)
+        }
+    } else if spektor_id(vc)? is .Some(tid) {
+        bump_tex_ref(mut st, tid, uname)
+    }
+}
+
+priv fn process_uniform_value(mut st: State, vc: std.json.Cursor, uname: str, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    collect_if_container(vc, mut st)?
+    if want_draw {
+        let vk = vc.kind()?
+        if uname == "glowColor" {
+            if vk is .Array {
+                if cursor_glow_color(vc)? is .Some(gc) {
+                    probe.glow_color = .Some(gc)
+                }
+            }
+        } else if uname == "world" {
+            if vk is .Array {
+                if cursor_world_position(vc)? is .Some(wp) {
+                    probe.world_position = .Some(wp)
+                }
+            }
+        }
+        if contains_emissive(uname) && vk is .Object {
+            probe.has_emissive = true
+        }
+        bump_uniform_texture(mut st, vc, uname)?
+    }
+}
+
+priv fn str_field_or_null(c: std.json.Cursor, key: str, expected: str) -> str fails { std.json.Bad } {
+    let out: str = ""
+    if obj_field(c, key)? is .Some(v) {
+        let k = v.kind()?
+        if k is .Str {
+            out = v.as_str()?
+        } else if !(k is .Null) {
+            fail std.json.Bad { at: v.offset(), expected: expected.clone(), found: .Other }
+        }
+    }
+    out
+}
+
+priv fn apply_cursor_position_probe(mut probe: DrawProbe, want_draw: bool, aname: str, blen: u64) {
+    if want_draw && aname == "position" {
+        probe.vertex_buffer_bytes = blen
+        probe.vertex_count_estimate = blen / 12
+    }
+}
+
+priv fn walk_attribute_object(mut st: State, ae: std.json.Cursor, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    if ae.kind()? is .Object {
+        let aname: str = ""
+        let blen: u64 = 0
+        let af = ae
+        while af.next_field()? is .Some(afd) {
+            if afd.key_eq("bufferBinding") {
+                collect_if_container(afd.value, mut st)?
+            } else if want_draw {
+                if afd.key_eq("name") {
+                    if c_str(afd.value)? is .Some(s) { aname = s }
+                } else if afd.key_eq("bufferLength") {
+                    if c_u64(afd.value)? is .Some(b) { blen = b }
+                }
+            }
+        }
+        apply_cursor_position_probe(mut probe, want_draw, aname, blen)
+    }
+}
+
+priv fn walk_attributes_cursor(mut st: State, val: std.json.Cursor, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Array {
+        let ai = val
+        while ai.next_elem()? is .Some(ae) {
+            walk_attribute_object(mut st, ae, want_draw, mut probe)?
+        }
+    } else if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "attributes array", found: .Other }
+    }
+}
+
+priv fn walk_uniform_fields(mut st: State, ue: std.json.Cursor, uname: str, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let uf = ue
+    while uf.next_field()? is .Some(ufd) {
+        if ufd.key_eq("value") {
+            let vk = ufd.value.kind()?
+            if !(vk is .Null) {
+                process_uniform_value(mut st, ufd.value, uname, want_draw, mut probe)?
+            }
+        } else if ufd.key_eq("location") {
+            let lk = ufd.value.kind()?
+            if !(lk is .Null) {
+                collect_if_container(ufd.value, mut st)?
+            }
+        } else if ufd.key_eq("texture") {
+            let tk = ufd.value.kind()?
+            if tk is .Object {
+                if obj_field(ufd.value, "visual")? is .Some(vis) {
+                    let rb = vis.raw()?
+                    if rb.len() > 1 && std.bytes.find_byte(rb, 1, rb.len(), '{') < rb.len() {
+                        gprof.parser.texwalk.collect(rb, mut st.raw_textures)?
+                    }
+                }
+            } else if !(tk is .Null) {
+                fail std.json.Bad { at: ufd.value.offset(), expected: "uniform texture", found: .Other }
+            }
+        }
+    }
+}
+
+priv fn walk_uniforms_cursor(mut st: State, val: std.json.Cursor, want_draw: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Array {
+        let ui = val
+        while ui.next_elem()? is .Some(ue) {
+            probe.uniform_count += 1
+            if ue.kind()? is .Object {
+                let uname = str_field_or_null(ue, "name", "uniform name")?
+                let utype = str_field_or_null(ue, "type", "uniform type")?
+                if want_draw {
+                    if utype.contains("SAMPLER") {
+                        probe.samplers.push(uname.clone())
+                    }
+                }
+                walk_uniform_fields(mut st, ue, uname, want_draw, mut probe)?
+            }
+        }
+    } else if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "uniforms array", found: .Other }
+    }
+}
+
+priv fn walk_shader_source_cursor(val: std.json.Cursor, want_defines: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Str {
+        let src = val.as_str()?
+        let (sname, defs) = scan_shader_source(src, want_defines)
+        probe.shader_name = sname
+        probe.defines = defs
+    } else if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "shader source", found: .Other }
+    }
+}
+
+priv fn walk_shader_fields(se: std.json.Cursor, want_defines: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let sf = se
+    while sf.next_field()? is .Some(sfd) {
+        if sfd.key_eq("source") {
+            walk_shader_source_cursor(sfd.value, want_defines, mut probe)?
+        }
+    }
+}
+
+priv fn walk_shaders_cursor(val: std.json.Cursor, want_draw: bool, want_defines: bool, mut probe: DrawProbe) fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Array {
+        if want_draw {
+            let si = val
+            if si.next_elem()? is .Some(se) {
+                if se.kind()? is .Object {
+                    walk_shader_fields(se, want_defines, mut probe)?
+                } else if !(se.kind()? is .Null) {
+                    fail std.json.Bad { at: se.offset(), expected: "shader object", found: .Other }
+                }
+            }
+        }
+    } else if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "shaders array", found: .Other }
+    }
+}
+
+priv fn walk_drawcall(mut st: State, dc: std.json.Cursor, want_draw: bool, want_defines: bool) -> DrawProbe fails { std.json.Bad } {
+    let probe = DrawProbe {}
+    let it = dc
+    while it.next_field()? is .Some(f) {
+        if f.key_eq("elementArray") || f.key_eq("frameBuffer") || f.key_eq("transformFeedbacks") || f.key_eq("uniformBlocks") || f.key_eq("programStatus") {
+            collect_if_container(f.value, mut st)?
+        } else if f.key_eq("attributes") {
+            walk_attributes_cursor(mut st, f.value, want_draw, mut probe)?
+        } else if f.key_eq("uniforms") {
+            walk_uniforms_cursor(mut st, f.value, want_draw, mut probe)?
+        } else if f.key_eq("shaders") {
+            walk_shaders_cursor(f.value, want_draw, want_defines, mut probe)?
+        }
+    }
+    probe
+}
+
+/// Resets the reconstructed GL state from the root fields seen before `commands`.
+pub fn State.begin(mut st: State, canvas_w: u32, canvas_h: u32, init: gprof.parser.root.InitState) {
+    st.cmd_index = 0
+    st.summary = gprof.model.FrameCaptureSummary.new()
+    st.state_changes = gprof.model.StateChangeSummary.new()
+    st.draws.clear()
+    st.passes.clear()
+    st.uploads.clear()
+    st.buffer_uploads.clear()
+    st.uniform_commands.clear()
+    st.particles.clear()
+    st.raw_textures.clear()
+    st.tex_draw_counts.clear()
+    st.tex_bound_units.clear()
+    st.tex_uniform_names.clear()
+    st.program_draw_counts.clear()
+    st.program_shaders.clear()
+    st.current_uniform_values.clear()
+    st.seen_buffer_samples.clear()
+    st.bound_textures.clear()
+    st.txn_active = false
+    st.txn_raw.clear()
+    st.txn_bumps.clear()
+
+    st.drawing_buffer_w = canvas_w
+    st.drawing_buffer_h = canvas_h
+    st.current_viewport = gprof.model.Rect { x: 0, y: 0, width: canvas_w, height: canvas_h }
+    if init.viewport_set {
+        st.current_viewport = init.viewport
+        if !init.viewport_w_set { st.current_viewport.width = canvas_w }
+        if !init.viewport_h_set { st.current_viewport.height = canvas_h }
+    }
+    st.current_scissor = init.scissor
+    st.current_depth_mask = init.depth_mask
+    st.current_depth_test = init.depth_test
+    st.current_blend = init.blend
+    st.current_cull = init.cull
+    st.current_color_mask = [true, true, true, true]
+    st.current_vao = .None
+    st.current_unit = 0
+    st.current_program_id = .None
+    st.current_fbo = "Default Backbuffer"
+    st.current_pass = new_pass(0, "Default Backbuffer", "Init", 0, st.current_viewport, st.current_scissor, (st.drawing_buffer_w, st.drawing_buffer_h))
+}
+
+priv fn apply_cap(mut st: State, cap: u64, on: bool) {
+    if cap == 3042 {
+        st.state_changes.blend_toggle_calls += 1
+        if st.current_blend == on {
+            st.state_changes.redundant_blend_toggles += 1
+        }
+        st.current_blend = on
+    } else if cap == 2884 {
+        st.state_changes.cull_toggle_calls += 1
+        if st.current_cull == on {
+            st.state_changes.redundant_cull_toggles += 1
+        }
+        st.current_cull = on
+    } else if cap == 2929 {
+        st.state_changes.depth_test_calls += 1
+        if st.current_depth_test == on {
+            st.state_changes.redundant_depth_test += 1
+        }
+        st.current_depth_test = on
+    } else if cap == 3089 {
+        st.current_scissor.enabled = on
+    }
+}
+
+priv fn rect_from_args(args: Option<std.json.Cursor>) -> Option<gprof.model.Rect> fails { std.json.Bad } {
+    if arg_cursor(args, 3)? is .Some(_) {
+        let x = (arg_i64(args, 0)? ?? 0).to_i32()
+        let y = (arg_i64(args, 1)? ?? 0).to_i32()
+        let w = (arg_u64(args, 2)? ?? 0).to_u32()
+        let h = (arg_u64(args, 3)? ?? 0).to_u32()
+        return .Some(gprof.model.Rect { x: x, y: y, width: w, height: h })
+    }
+    .None
+}
+
+priv fn handle_depth_mask(mut st: State, args: Option<std.json.Cursor>) fails { std.json.Bad } {
+    st.state_changes.depth_mask_calls += 1
+    if arg_bool(args, 0)? is .Some(val) {
+        if val == st.current_depth_mask {
+            st.state_changes.redundant_depth_mask += 1
+        }
+        st.current_depth_mask = val
+    }
+}
+
+priv fn handle_color_mask(mut st: State, args: Option<std.json.Cursor>) fails { std.json.Bad } {
+    st.state_changes.color_mask_calls += 1
+    if arg_cursor(args, 3)? is .Some(_) {
+        let r = arg_bool(args, 0)? ?? true
+        let g = arg_bool(args, 1)? ?? true
+        let b = arg_bool(args, 2)? ?? true
+        let a = arg_bool(args, 3)? ?? true
+        if st.current_color_mask[0] == r && st.current_color_mask[1] == g && st.current_color_mask[2] == b && st.current_color_mask[3] == a {
+            st.state_changes.redundant_color_mask += 1
+        }
+        st.current_color_mask = [r, g, b, a]
+    }
+}
+
+priv fn handle_bind_vertex_array(mut st: State, args: Option<std.json.Cursor>) fails { std.json.Bad } {
+    st.state_changes.vao_bind_calls += 1
+    let vao_id: Option<u64> = .None
+    if arg_cursor(args, 0)? is .Some(first) {
+        if obj_field(first, "__SPECTOR_Object_TAG")? is .Some(tag) {
+            if obj_field(tag, "id")? is .Some(idv) {
+                vao_id = c_u64(idv)?
+            }
+        }
+    }
+    if vao_id is .Some(id) {
+        if st.current_vao is .Some(cur) {
+            if id == cur {
+                st.state_changes.redundant_vao_binds += 1
+            }
+        }
+    }
+    st.current_vao = vao_id
+}
+
+priv fn handle_active_texture(mut st: State, args: Option<std.json.Cursor>) fails { std.json.Bad } {
+    if arg_u64(args, 0)? is .Some(arg0) {
+        st.current_unit = if arg0 >= 33984 { (arg0 - 33984).to_u32() } else { arg0.to_u32() }
+    }
+}
+
+priv fn handle_bind_texture(mut st: State, args: Option<std.json.Cursor>) fails { std.json.Bad } {
+    st.summary.texture_bind_calls += 1
+    st.state_changes.texture_bind_calls += 1
+    let unit = st.current_unit
+    if arg_cursor(args, 1)? is .Some(second) {
+        if spektor_id(second)? is .Some(tid) {
+            if st.bound_textures.lookup(unit) is .Some(prev) {
+                if prev == tid {
+                    st.state_changes.redundant_texture_binds += 1
+                }
+            }
+            st.bound_textures.insert(unit, tid)
+            let log = st.tex_bound_units.take_or(tid, gprof.parser.textures.UnitLog.new())
+            if log.units.contains(unit) {
+                let last = log.gaps.len() - 1
+                log.gaps[last] = log.gaps[last] + 1
+            } else {
+                log.units.push(unit)
+                log.gaps.push(0)
+            }
+            st.tex_bound_units.insert(tid, move log)
+        }
+    }
+}
+
+priv fn handle_bind_framebuffer(mut st: State, args: Option<std.json.Cursor>, idx: u64) fails { std.json.Bad } {
+    st.summary.fbo_bind_calls += 1
+    st.state_changes.fbo_bind_calls += 1
+    let new_fbo = fbo_name_of(args)?
+    if new_fbo == st.current_fbo {
+        st.state_changes.redundant_fbo_binds += 1
+    } else {
+        if st.current_pass.draw_count > 0 {
+            let np = new_pass(st.passes.len() + 1, new_fbo.clone(), "", idx, st.current_viewport, st.current_scissor, (st.drawing_buffer_w, st.drawing_buffer_h))
+            let cp = std.mem.replace(mut st.current_pass, move np)
+            st.passes.push(move cp)
+        } else {
+            st.current_pass.fbo_name = new_fbo.clone()
+        }
+        st.current_fbo = new_fbo
+    }
+}
+
+priv fn handle_use_program(mut st: State, args: Option<std.json.Cursor>) fails { std.json.Bad } {
+    st.summary.use_program_calls += 1
+    st.state_changes.use_program_calls += 1
+    if arg_cursor(args, 0)? is .Some(first) {
+        let pid = spektor_id(first)?
+        if pid is .Some(p) {
+            if st.current_program_id is .Some(cp) {
+                if p == cp {
+                    st.summary.redundant_use_program += 1
+                    st.state_changes.redundant_use_program += 1
+                }
+            }
+        }
+        st.current_program_id = pid
+    }
+}
+
+priv fn handle_tex_upload(mut st: State, name: str, args: Option<std.json.Cursor>, stack: Vec<str>, idx: u64) fails { std.json.Bad } {
+    st.summary.dynamic_uploads_count += 1
+    let target = (arg_u64(args, 0)? ?? 3553).to_u32()
+    let width = (arg_u64(args, 3)? ?? 0).to_u32()
+    let height = (arg_u64(args, 4)? ?? 0).to_u32()
+    let format = (arg_u64(args, 6)? ?? 0).to_u32()
+    let tex_type = (arg_u64(args, 7)? ?? 0).to_u32()
+    let u = gprof.model.DynamicUploadItem.new()
+    u.command_index = idx
+    u.name = name.clone()
+    u.target = target
+    u.width = width
+    u.height = height
+    u.format = format
+    u.tex_type = tex_type
+    u.stack_trace = stack.clone()
+    st.uploads.push(move u)
+}
+
+priv fn buffer_preview_array(dv: std.json.Cursor) -> (u64, str) fails { std.json.Bad } {
+    let preview: Vec<str> = []
+    let count: u64 = 0
+    let di = dv
+    while di.next_elem()? is .Some(el) {
+        if count < 4 {
+            preview.push(std.text.from_utf8_lossy(el.raw()?))
+        }
+        count += 1
+    }
+    (count.wrapping_mul(4), std.text.join(preview, ", "))
+}
+
+priv fn buffer_preview_object(dv: std.json.Cursor) -> (u64, str) fails { std.json.Bad } {
+    let keys: Vec<str> = []
+    let vals: Vec<str> = []
+    let count: u64 = 0
+    let di = dv
+    while di.next_field()? is .Some(f) {
+        count += 1
+        let kstr = std.text.from_utf8_lossy(f.key_raw)
+        if keys.len() < 4 || kstr < keys[keys.len() - 1] {
+            let vstr = std.text.from_utf8_lossy(f.value.raw()?)
+            keys.push(move kstr)
+            vals.push(move vstr)
+            let j = keys.len() - 1
+            while j > 0 && keys[j] < keys[j - 1] {
+                keys.swap(j, j - 1)
+                vals.swap(j, j - 1)
+                j -= 1
+            }
+            if keys.len() > 4 {
+                keys.truncate(4)
+                vals.truncate(4)
+            }
+        }
+    }
+    (count.wrapping_mul(4), std.text.join(vals, ", "))
+}
+
+priv fn handle_buffer_upload(mut st: State, name: str, args: Option<std.json.Cursor>, stack: Vec<str>, text: str, idx: u64) fails { std.json.Bad } {
+    if name == "bufferSubData" {
+        st.summary.buffer_subdata_calls += 1
+    }
+    let target = (arg_u64(args, 0)? ?? 34962).to_u32()
+    let target_name: str = match target {
+        34962 => "ARRAY_BUFFER",
+        34963 => "ELEMENT_ARRAY_BUFFER",
+        35051 => "UNIFORM_BUFFER",
+        35882 => "TRANSFORM_FEEDBACK_BUFFER",
+        _ => "BUFFER_0x${hex_u32(target)}",
+    }
+    let offset = arg_u64(args, 1)? ?? 0
+    let size_bytes: u64 = 0
+    let sample_str: Option<str> = .None
+    if arg_cursor(args, 2)? is .Some(dv) {
+        let dk = dv.kind()?
+        if dk is .Array {
+            let (sz, sample) = buffer_preview_array(dv)?
+            size_bytes = sz
+            sample_str = .Some(sample)
+        } else if dk is .Object {
+            let (sz, sample) = buffer_preview_object(dv)?
+            size_bytes = sz
+            sample_str = .Some(sample)
+        }
+    }
+    if size_bytes == 0 {
+        if text.contains("[..(") {
+            size_bytes = bracket_size(text)
+        }
+    }
+    let sample_for_key: str = sample_str.clone() ?? ""
+    let key = BufKey { target: target, offset: offset, sample: sample_for_key }
+    let is_dup = st.seen_buffer_samples.contains(key)
+    st.seen_buffer_samples.insert(key)
+    if is_dup {
+        st.summary.duplicate_buffer_uploads += 1
+    }
+    let it2 = gprof.model.DynamicBufferUploadItem.new()
+    it2.command_index = idx
+    it2.name = name.clone()
+    it2.target = target
+    it2.target_name = target_name
+    it2.offset = offset
+    it2.size_bytes = size_bytes
+    it2.stack_trace = stack.clone()
+    it2.data_sample = sample_str
+    it2.is_duplicate = is_dup
+    st.buffer_uploads.push(move it2)
+}
+
+priv fn handle_uniform_call(mut st: State, name: str, args: Option<std.json.Cursor>, stack: Vec<str>, idx: u64) fails { std.json.Bad } {
+    st.summary.uniform_calls += 1
+    let bytes = uniform_bytes_for(name)
+    let loc_id: Option<u32> = if arg_cursor(args, 0)? is .Some(first) { spektor_id(first)? } else { .None }
+    let empty_fp = std.hash.wyhash(b"", 0)
+    let fp: u64 = if arg_cursor(args, 1)? is .Some(v1) {
+        std.hash.wyhash(v1.raw()?, 0)
+    } else {
+        empty_fp
+    }
+    let is_redundant = false
+    if st.current_program_id is .Some(pid) {
+        if loc_id is .Some(lid) {
+            let ukey = UniformKey { program: pid, location: lid }
+            if st.current_uniform_values.lookup(ukey) is .Some(prev) {
+                if prev == fp {
+                    is_redundant = true
+                    st.summary.redundant_uniform_calls += 1
+                    st.summary.redundant_uniform_bytes += bytes
+                }
+            }
+            st.current_uniform_values.insert(ukey, fp)
+        }
+    }
+    st.summary.uniform_bytes += bytes
+    let caller = first_stack_frame(stack)
+    let u = gprof.model.UniformCommandItem.new()
+    u.command_index = idx
+    u.name = name.clone()
+    u.location_id = loc_id
+    u.bytes = bytes
+    u.is_redundant = is_redundant
+    u.stack_caller = caller
+    st.uniform_commands.push(move u)
+}
+
+priv fn handle_command(mut st: State, name: str, args: Option<std.json.Cursor>, stack: Vec<str>, text: str, idx: u64) fails { std.json.Bad } {
+    if name == "depthMask" {
+        handle_depth_mask(mut st, args)?
+    } else if name == "colorMask" {
+        handle_color_mask(mut st, args)?
+    } else if name == "enable" || name == "disable" {
+        if arg_u64(args, 0)? is .Some(cap) {
+            apply_cap(mut st, cap, name == "enable")
+        }
+    } else if name == "scissor" {
+        if rect_from_args(args)? is .Some(r) {
+            st.current_scissor.rect = r
+        }
+    } else if name == "bindVertexArray" {
+        handle_bind_vertex_array(mut st, args)?
+    } else if name == "activeTexture" {
+        handle_active_texture(mut st, args)?
+    } else if name == "bindTexture" {
+        handle_bind_texture(mut st, args)?
+    } else if name == "bindFramebuffer" {
+        handle_bind_framebuffer(mut st, args, idx)?
+    } else if name == "viewport" {
+        if rect_from_args(args)? is .Some(r) {
+            let w = r.width
+            let h = r.height
+            st.current_viewport = r
+            st.current_pass.viewport_width = .Some(w)
+            st.current_pass.viewport_height = .Some(h)
+            st.current_pass.vram_bytes = w.to_u64().wrapping_mul(h.to_u64()).wrapping_mul(8)
+        }
+    } else if name == "useProgram" {
+        handle_use_program(mut st, args)?
+    } else if name == "texImage2D" || name == "texSubImage2D" {
+        handle_tex_upload(mut st, name, args, stack, idx)?
+    } else if name == "bufferSubData" || name == "bufferData" {
+        handle_buffer_upload(mut st, name, args, stack, text, idx)?
+    } else if name.starts_with("uniform") {
+        handle_uniform_call(mut st, name, args, stack, idx)?
+    }
+}
+
+priv struct StreamCmd {
+    name: str = ""
+    args_seen: bool = false
+    args_kind: u64 = 0
+    args_s: u64 = 0
+    args_e: u64 = 0
+    text_kind: u64 = 0
+    text_s: u64 = 0
+    text_e: u64 = 0
+    stack_kind: u64 = 0
+    stack_s: u64 = 0
+    stack_e: u64 = 0
+    stack_decoded: bool = false
+    text: str = ""
+    stack: Vec<str> = []
+    probe: DrawProbe = DrawProbe {}
+}
+
+@inline(always)
+priv fn r_stream_name(b: [u8], vs: u64, n: u64, mut cmd: StreamCmd, mut name_ready: bool, mut want_draw: bool) -> (u64, bool) fails { std.json.Bad } {
+    if b[vs] != 34 { return (vs, false) }
+    let e = r_skip_string(b, vs, n)?
+    let nm = r_decode_quoted(b, vs, e)?
+    cmd.name = nm
+    name_ready = true
+    want_draw = cmd.name.starts_with("draw")
+    (e, true)
+}
+
+@inline(always)
+priv fn r_stream_args(mut st: State, b: [u8], vs: u64, n: u64, mut cmd: StreamCmd) -> (u64, bool) fails { std.json.Bad } {
+    if b[vs] == 91 {
+        let e = if st.tex_scan {
+            gprof.parser.texwalk.collect_value_end(b, vs, n, mut st.raw_textures)?
+        } else {
+            r_skip_value(b, vs, n, 1)?
+        }
+        cmd.args_kind = 1
+        cmd.args_s = vs
+        cmd.args_e = e
+        cmd.args_seen = true
+        return (e, true)
+    }
+    if b[vs] == 110 {
+        let e = r_prim_end(b, vs, n)?
+        cmd.args_kind = 2
+        cmd.args_seen = true
+        return (e, true)
+    }
+    (vs, false)
+}
+
+@inline(always)
+priv fn r_stream_text(b: [u8], vs: u64, n: u64, mut cmd: StreamCmd) -> (u64, bool) fails { std.json.Bad } {
+    if b[vs] == 34 {
+        let e = r_skip_string(b, vs, n)?
+        cmd.text_kind = 1
+        cmd.text_s = vs
+        cmd.text_e = e
+        return (e, true)
+    }
+    if b[vs] == 110 {
+        let e = r_prim_end(b, vs, n)?
+        cmd.text_kind = 2
+        return (e, true)
+    }
+    (vs, false)
+}
+
+priv fn r_stream_wants_stack_now(name: str, want_draw: bool) -> bool {
+    if want_draw { return true }
+    name == "texImage2D" || name == "texSubImage2D"
+        || name == "bufferData" || name == "bufferSubData" || name.starts_with("uniform")
+}
+
+@inline(always)
+priv fn r_stream_stack(b: [u8], vs: u64, n: u64, mut cmd: StreamCmd, name_ready: bool, want_draw: bool) -> (u64, bool) fails { std.json.Bad } {
+    if b[vs] == 91 {
+        if name_ready && r_stream_wants_stack_now(cmd.name, want_draw) {
+            let (e, parsed) = r_parse_stack(b, vs, n)?
+            cmd.stack_kind = 1
+            cmd.stack_s = vs
+            cmd.stack_e = e
+            cmd.stack = parsed
+            cmd.stack_decoded = true
+            return (e, true)
+        }
+        let (e, valid) = r_validate_stack_array(b, vs, n)?
+        if !valid { return (vs, false) }
+        cmd.stack_kind = 1
+        cmd.stack_s = vs
+        cmd.stack_e = e
+        return (e, true)
+    }
+    if b[vs] == 110 {
+        let e = r_prim_end(b, vs, n)?
+        cmd.stack_kind = 2
+        return (e, true)
+    }
+    (vs, false)
+}
+
+@inline(always)
+priv fn r_stream_drawcall(mut st: State, b: [u8], vs: u64, n: u64, name_ready: bool, args_seen: bool, want_draw: bool, mut probe: DrawProbe) -> (u64, bool) fails { std.json.Bad } {
+    if !name_ready || !args_seen { return (vs, false) }
+    if b[vs] == 123 {
+        let want_defs = want_draw_defines(st, want_draw)
+        return (r_walk_drawcall(mut st, b, vs, n, 2, want_draw, want_defs, mut probe)?, true)
+    }
+    if b[vs] == 110 {
+        return (r_prim_end(b, vs, n)?, true)
+    }
+    (vs, false)
+}
+
+@inline(always)
+priv fn r_stream_visual(mut st: State, b: [u8], vs: u64, n: u64, args_seen: bool) -> (u64, bool) fails { std.json.Bad } {
+    let vc = b[vs]
+    if vc == 123 || vc == 91 {
+        if st.tex_scan {
+            if !args_seen { return (vs, false) }
+            return (r_tex_collect_value(mut st, b, vs, n)?, true)
+        }
+        return (r_skip_value(b, vs, n, 1)?, true)
+    }
+    (r_skip_value(b, vs, n, 1)?, true)
+}
+
+@inline(always)
+priv fn r_stream_field(mut st: State, b: [u8], n: u64, ks: u64, key_e: u64, vs: u64, mut cmd: StreamCmd, mut name_ready: bool, mut want_draw: bool, mut probe: DrawProbe) -> (u64, bool) fails { std.json.Bad } {
+    if r_key_eq(b, ks, key_e, "name") {
+        return r_stream_name(b, vs, n, mut cmd, mut name_ready, mut want_draw)?
+    }
+    if r_key_eq(b, ks, key_e, "commandArguments") {
+        return r_stream_args(mut st, b, vs, n, mut cmd)?
+    }
+    if r_key_eq(b, ks, key_e, "text") {
+        return r_stream_text(b, vs, n, mut cmd)?
+    }
+    if r_key_eq(b, ks, key_e, "stackTrace") {
+        return r_stream_stack(b, vs, n, mut cmd, name_ready, want_draw)?
+    }
+    if r_key_eq(b, ks, key_e, "DrawCall") {
+        return r_stream_drawcall(mut st, b, vs, n, name_ready, cmd.args_seen, want_draw, mut probe)?
+    }
+    if r_key_eq(b, ks, key_e, "VisualState") {
+        return r_stream_visual(mut st, b, vs, n, cmd.args_seen)?
+    }
+    (r_skip_value(b, vs, n, 1)?, true)
+}
+
+// Streaming raw pass: fields are validated and processed in document order. Texture state is
+// buffered in `st.txn_*`; any anomaly returns false (or throws `Bad`) so the caller can roll
+// back and re-run the Cursor semantics. Requires `commandArguments` and `name` before
+// `DrawCall`, and `commandArguments` before any collected `VisualState`; other orders fall
+// back to the two-phase span walker.
+priv fn r_stream_pass(mut st: State, b: [u8], n: u64, mut cmd: StreamCmd) -> bool fails { std.json.Bad } {
+    // Collecting tag-free containers is a no-op; any structural failure in the fast pass is
+    // caught and retried through `on_command_slow`, so the whole-command prefilter is not needed.
+    st.tex_scan = true
+    st.txn_active = true
+    let q = r_skip_ws(b, 1, n)
+    if q < n && b[q] == 125 { return true }
+    let kt = KeyTrack {}
+    let cur = q
+    let name_ready = false
+    let want_draw = false
+    let probe = DrawProbe {}
+    while true {
+        let (ks, key_e, vs) = r_field_head(b, cur, n)?
+        if !r_scan_key(b, ks, key_e, mut kt) { return false }
+        if vs >= n { fail r_bad(vs) }
+        let (ve, ok) = r_stream_field(
+            mut st, b, n, ks, key_e, vs, mut cmd, mut name_ready, mut want_draw, mut probe
+        )?
+        if !ok { return false }
+        let (np, closed) = r_next_sep(b, ve, n, 125)?
+        cur = np
+        if closed { break }
+    }
+    let name = cmd.name
+    let wd = name.starts_with("draw")
+    let need_text = wd || name == "bufferData" || name == "bufferSubData"
+    let need_stack = wd || name == "texImage2D" || name == "texSubImage2D"
+        || name == "bufferData" || name == "bufferSubData" || name.starts_with("uniform")
+    if cmd.text_kind == 1 && need_text {
+        cmd.text = r_decode_quoted(b, cmd.text_s, cmd.text_e)?
+    }
+    if cmd.stack_kind == 1 && need_stack && !cmd.stack_decoded {
+        let (e2, parsed) = r_parse_stack(b, cmd.stack_s, n)?
+        cmd.stack = parsed
+        cmd.stack_decoded = true
+    }
+    cmd.probe = probe
+    true
+}
+
+priv fn on_command_spans(mut st: State, raw: [u8], idx: u64) fails { std.json.Bad } {
+    let n = raw.len()
+    let sp = CmdScan {}
+    let ok = try {
+        let start = r_skip_ws(raw, 0, n)
+        r_scan_command(raw, start, n, mut sp)?
+        sp.ok
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    if !ok {
+        on_command_slow(mut st, raw, idx)?
+        return
+    }
+
+    let name: str = ""
+    if sp.has_name {
+        name = r_decode_quoted(raw, sp.name_s, sp.name_e)?
+    }
+    let want_draw = name.starts_with("draw")
+    st.tex_scan = gprof.parser.textures.may_contain_texture(raw)
+
+    // Texture discovery for commandArguments elements, before any field handling.
+    if st.tex_scan && sp.args_kind == 1 {
+        let _ = r_tex_collect_value(mut st, raw, sp.args_s, n)?
+    }
+    let args_c: Option<std.json.Cursor> = .None
+    if sp.args_kind == 1 {
+        args_c = .Some(std.json.Cursor.new(raw[sp.args_s..sp.args_e]))
+    }
+
+    // Decode text/stackTrace only when the command handlers actually consume them.
+    let need_text = want_draw || name == "bufferData" || name == "bufferSubData"
+    let need_stack = want_draw || name == "texImage2D" || name == "texSubImage2D"
+        || name == "bufferData" || name == "bufferSubData" || name.starts_with("uniform")
+    let stack: Vec<str> = []
+    let text: str = ""
+    let probe = DrawProbe {}
+    r_process_command_fields(
+        mut st, raw, n, sp, want_draw, need_text, need_stack, mut stack, mut text, mut probe
+    )?
+
+    handle_command(mut st, name, args_c, stack, text, idx)?
+    if want_draw {
+        handle_draw(mut st, name, args_c, move stack, move text, idx, move probe)?
+    }
+    st.cmd_index = idx + 1
+}
+
+priv fn on_command_fast(mut st: State, raw: [u8], idx: u64) fails { std.json.Bad } {
+    let n = raw.len()
+    let cmd = StreamCmd {}
+    let status: u64 = try {
+        if r_stream_pass(mut st, raw, n, mut cmd)? { 1 } else { 0 }
+    } catch {
+        std.json.Bad { .. } => 2
+    }
+    if status == 2 {
+        r_txn_reset(mut st)
+        on_command_slow(mut st, raw, idx)?
+        return
+    }
+    if status == 0 {
+        r_txn_reset(mut st)
+        on_command_spans(mut st, raw, idx)?
+        return
+    }
+    r_txn_commit(mut st)
+    let args_c: Option<std.json.Cursor> = .None
+    if cmd.args_kind == 1 {
+        args_c = .Some(std.json.Cursor.new(raw[cmd.args_s..cmd.args_e]))
+    }
+    let name = cmd.name
+    let want_draw = name.starts_with("draw")
+    handle_command(mut st, name, args_c, cmd.stack, cmd.text, idx)?
+    if want_draw {
+        handle_draw(mut st, name, args_c, move cmd.stack, move cmd.text, idx, move cmd.probe)?
+    }
+    st.cmd_index = idx + 1
+}
+
+pub fn State.on_command(mut st: State, raw: [u8], idx: u64) fails { std.json.Bad } {
+    let n = raw.len()
+    let start = r_skip_ws(raw, 0, n)
+    if start < n && raw[start] == 123 {
+        on_command_fast(mut st, raw, idx)?
+    } else {
+        on_command_slow(mut st, raw, idx)?
+    }
+}
+
+priv fn slow_command_name(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let name: str = ""
+    if obj_field(c, "name")? is .Some(nv) {
+        let nk = nv.kind()?
+        if nk is .Str {
+            name = nv.as_str()?
+        } else {
+            fail std.json.Bad { at: nv.offset(), expected: "name string", found: .Other }
+        }
+    }
+    name
+}
+
+priv fn slow_command_args(c: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let args_c: Option<std.json.Cursor> = .None
+    if obj_field(c, "commandArguments")? is .Some(av) {
+        let ak = av.kind()?
+        if ak is .Array {
+            args_c = .Some(av)
+        } else if !(ak is .Null) {
+            fail std.json.Bad { at: av.offset(), expected: "commandArguments array", found: .Other }
+        }
+    }
+    args_c
+}
+
+priv fn slow_read_text(val: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Str {
+        return .Some(val.as_str()?)
+    }
+    if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "text string", found: .Other }
+    }
+    .None
+}
+
+priv fn slow_read_stack(val: std.json.Cursor) -> Option<Vec<str>> fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Array {
+        return .Some(parse_stack_trace(val)?)
+    }
+    if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "stackTrace array", found: .Other }
+    }
+    .None
+}
+
+priv fn want_draw_defines(st: State, want_draw: bool) -> bool {
+    if want_draw {
+        if st.current_program_id is .Some(pid) {
+            return !st.program_shaders.contains(pid)
+        }
+    }
+    false
+}
+
+priv fn slow_read_drawcall(mut st: State, val: std.json.Cursor, want_draw: bool) -> Option<DrawProbe> fails { std.json.Bad } {
+    let k = val.kind()?
+    if k is .Object {
+        let want_defs = want_draw_defines(st, want_draw)
+        return .Some(walk_drawcall(mut st, val, want_draw, want_defs)?)
+    }
+    if !(k is .Null) {
+        fail std.json.Bad { at: val.offset(), expected: "DrawCall object", found: .Other }
+    }
+    .None
+}
+
+priv fn slow_collect_visual_state(mut st: State, val: std.json.Cursor) fails { std.json.Bad } {
+    if st.tex_scan {
+        let k = val.kind()?
+        if k is .Object | .Array {
+            gprof.parser.texwalk.collect(val.raw()?, mut st.raw_textures)?
+        }
+    }
+}
+
+priv fn on_command_slow(mut st: State, raw: [u8], idx: u64) fails { std.json.Bad } {
+    st.tex_scan = gprof.parser.textures.may_contain_texture(raw)
+    let c = std.json.Cursor.new(raw)
+    let name = slow_command_name(c)?
+    let args_c = slow_command_args(c)?
+
+    // Texture discovery for commandArguments elements (Rust `Cmd::collect_textures`).
+    if st.tex_scan {
+        if args_c is .Some(ac) {
+            // One raw pass over the whole argument array instead of one per element.
+            gprof.parser.texwalk.collect(ac.raw()?, mut st.raw_textures)?
+        }
+    }
+
+    let want_draw = name.starts_with("draw")
+    let text: str = ""
+    let stack: Vec<str> = []
+    let probe = DrawProbe {}
+
+    let it = c
+    while it.next_field()? is .Some(f) {
+        if f.key_eq("text") {
+            if slow_read_text(f.value)? is .Some(t) {
+                text = t
+            }
+        } else if f.key_eq("stackTrace") {
+            if slow_read_stack(f.value)? is .Some(s) {
+                stack = s
+            }
+        } else if f.key_eq("DrawCall") {
+            if slow_read_drawcall(mut st, f.value, want_draw)? is .Some(p) {
+                probe = p
+            }
+        } else if f.key_eq("VisualState") {
+            slow_collect_visual_state(mut st, f.value)?
+        }
+    }
+
+    handle_command(mut st, name, args_c, stack, text, idx)?
+
+    if want_draw {
+        handle_draw(mut st, name, args_c, move stack, move text, idx, move probe)?
+    }
+    st.cmd_index = idx + 1
+}
+
+priv fn draw_elements_args(mut st: State, name: str, args: Option<std.json.Cursor>) -> (u32, u32, u32, Option<u32>, Option<str>) fails { std.json.Bad } {
+    let mode = (arg_u64(args, 0)? ?? 4).to_u32()
+    let count = (arg_u64(args, 1)? ?? 0).to_u32()
+    let instance_count: u32 = 1
+    let index_type: Option<u32> = .None
+    let index_type_name: Option<str> = .None
+    if arg_u64(args, 2)? is .Some(itype) {
+        let itype_u32 = itype.to_u32()
+        index_type = .Some(itype_u32)
+        if itype_u32 == 5123 {
+            st.summary.index_16bit_draws += 1
+            index_type_name = .Some("UNSIGNED_SHORT (16-bit)")
+        } else if itype_u32 == 5125 {
+            st.summary.index_32bit_draws += 1
+            index_type_name = .Some("UNSIGNED_INT (32-bit)")
+        } else if itype_u32 == 5121 {
+            index_type_name = .Some("UNSIGNED_BYTE (8-bit)")
+        } else {
+            index_type_name = .Some("0x${hex_u32(itype_u32)}")
+        }
+    }
+    if name.contains("Instanced") && arg_cursor(args, 4)? is .Some(_) {
+        instance_count = (arg_u64(args, 4)? ?? 1).to_u32()
+    }
+    if name.contains("Instanced") {
+        st.summary.draw_elements_instanced += 1
+    } else {
+        st.summary.draw_elements += 1
+    }
+    (mode, count, instance_count, index_type, index_type_name)
+}
+
+priv fn draw_arrays_args(mut st: State, name: str, args: Option<std.json.Cursor>) -> (u32, u32, u32) fails { std.json.Bad } {
+    let mode = (arg_u64(args, 0)? ?? 4).to_u32()
+    let count = (arg_u64(args, 2)? ?? 0).to_u32()
+    let instance_count: u32 = 1
+    if name.contains("Instanced") && arg_cursor(args, 3)? is .Some(_) {
+        instance_count = (arg_u64(args, 3)? ?? 1).to_u32()
+    }
+    if name.contains("Instanced") {
+        st.summary.draw_arrays_instanced += 1
+    } else {
+        st.summary.draw_arrays += 1
+    }
+    (mode, count, instance_count)
+}
+
+priv fn draw_args_summary(mut st: State, name: str, args: Option<std.json.Cursor>) -> (u32, u32, u32, Option<u32>, Option<str>) fails { std.json.Bad } {
+    if args is .Some(_) {
+        if name.contains("Elements") {
+            return draw_elements_args(mut st, name, args)?
+        } else if name.contains("Arrays") {
+            let (mode, count, instance_count) = draw_arrays_args(mut st, name, args)?
+            return (mode, count, instance_count, .None, .None)
+        }
+    }
+    (4, 0, 1, .None, .None)
+}
+
+priv fn primitive_counts(mode: u32, count: u32, instance_count: u32) -> (u64, u64, u64) {
+    let triangles: u64 = 0
+    let points: u64 = 0
+    let lines: u64 = 0
+    if mode == 4 {
+        triangles = (count / 3).wrapping_mul(instance_count).to_u64()
+    } else if mode == 5 {
+        triangles = count.saturating_sub(2).wrapping_mul(instance_count).to_u64()
+    } else if mode == 0 {
+        points = count.wrapping_mul(instance_count).to_u64()
+    } else if mode == 1 {
+        lines = (count / 2).wrapping_mul(instance_count).to_u64()
+    } else if mode == 2 || mode == 3 {
+        lines = count.wrapping_mul(instance_count).to_u64()
+    }
+    (triangles, points, lines)
+}
+
+priv fn glow_stats(mut st: State, is_glow_pass: bool, glow_color: Option<[f32; 4]>, has_emissive: bool, triangles: u64) -> bool {
+    if is_glow_pass {
+        st.summary.glow_total_draws += 1
+        st.summary.glow_total_triangles += triangles
+        let is_black = true
+        if glow_color is .Some(gc) {
+            is_black = gc[0] == 0.0 && gc[1] == 0.0 && gc[2] == 0.0
+        }
+        if is_black && !has_emissive {
+            st.summary.glow_black_draws += 1
+            st.summary.glow_black_triangles += triangles
+            return true
+        }
+        st.summary.glow_active_draws += 1
+        st.summary.glow_active_triangles += triangles
+    }
+    false
+}
+
+priv fn track_particle_system(mut st: State, shader_name: str, count: u32, draw_item_idx: u64) {
+    if shader_name.contains("gpuUpdateParticles") {
+        let ps = gprof.model.ParticleSystemItem.new()
+        ps.update_draw_index = draw_item_idx
+        ps.render_draw_index = .None
+        ps.particle_count = count.to_u64()
+        ps.quads_rendered = count.to_u64() * 2
+        ps.is_transform_feedback = true
+        st.particles.push(move ps)
+    } else if shader_name.contains("gpuRenderParticles") {
+        if st.particles.len() > 0 {
+            let li = st.particles.len() - 1
+            if st.particles[li].render_draw_index is .None {
+                st.particles[li].render_draw_index = .Some(draw_item_idx)
+            }
+        }
+    }
+}
+
+priv fn handle_draw(mut st: State, name: str, args: Option<std.json.Cursor>, move stack: Vec<str>, move text: str, idx: u64, move probe: DrawProbe) fails { std.json.Bad } {
+    let shader_name: str = probe.shader_name
+    let defines: Vec<str> = probe.defines
+    let glow_color: Option<[f32; 4]> = probe.glow_color
+    let world_position: Option<[f32; 3]> = probe.world_position
+    let has_emissive: bool = probe.has_emissive
+    let uniform_count: u64 = probe.uniform_count
+    let samplers: Vec<str> = probe.samplers
+    let vertex_buffer_bytes: u64 = probe.vertex_buffer_bytes
+    let vertex_count_estimate: u64 = probe.vertex_count_estimate
+    st.summary.draw_calls += 1
+
+    let (mode, count, instance_count, index_type, index_type_name) = draw_args_summary(mut st, name, args)?
+    if st.current_blend {
+        st.summary.blended_draws += 1
+    } else {
+        st.summary.opaque_draws += 1
+    }
+
+    let (triangles, points, lines) = primitive_counts(mode, count, instance_count)
+    st.summary.triangles += triangles
+    st.summary.points += points
+    st.summary.lines += lines
+
+    if st.current_program_id is .Some(pid) {
+        let cur = st.program_draw_counts.lookup(pid) ?? 0
+        st.program_draw_counts.insert(pid, cur + 1)
+        if !st.program_shaders.contains(pid) {
+            st.program_shaders.insert(pid, (shader_name.clone(), defines))
+        }
+    }
+
+    let is_glow_pass = shader_name.contains("glowMapGeneration")
+    let is_black_glow = glow_stats(mut st, is_glow_pass, glow_color, has_emissive, triangles)
+
+    let draw_item_idx = st.draws.len()
+    track_particle_system(mut st, shader_name, count, draw_item_idx)
+
+    let stack_component = stack_component_of(stack)
+
+    let d = gprof.model.DrawCallItem.new()
+    d.index = draw_item_idx
+    d.command_id = idx
+    d.name = name.clone()
+    d.text = text
+    d.mode = mode
+    d.mode_name = gprof.gl_enum.primitive_mode_name(mode)
+    d.count = count
+    d.instance_count = instance_count
+    d.triangles = triangles
+    d.points = points
+    d.lines = lines
+    d.fbo_name = st.current_fbo.clone()
+    d.pass_index = st.passes.len()
+    d.program_id = st.current_program_id
+    d.shader_name = shader_name.clone()
+    d.is_glow_pass = is_glow_pass
+    d.is_black_glow = is_black_glow
+    d.glow_color = glow_color
+    d.world_position = world_position
+    d.vertex_buffer_bytes = vertex_buffer_bytes
+    d.vertex_count_estimate = vertex_count_estimate
+    d.is_instanced = name.contains("Instanced")
+    d.index_type = index_type
+    d.index_type_name = index_type_name
+    d.blend_enabled = st.current_blend
+    d.depth_write = st.current_depth_mask
+    d.cull_enabled = st.current_cull
+    d.uniform_count = uniform_count
+    d.active_uniform_count = uniform_count
+    d.samplers = samplers
+    d.stack_component = stack_component
+    d.viewport = st.current_viewport
+    d.scissor = st.current_scissor
+    d.drawing_buffer = (st.drawing_buffer_w, st.drawing_buffer_h)
+
+    st.current_pass.draw_count += 1
+    st.current_pass.triangles += triangles
+    st.current_pass.points += points
+    if !st.current_pass.shaders.contains(shader_name) {
+        st.current_pass.shaders.push(shader_name)
+    }
+    st.draws.push(move d)
+}
+
+priv fn merge_raw_textures(mut merged: Map<u32, gprof.parser.textures.RawTexData>, move incoming: Map<u32, gprof.parser.textures.RawTexData>) {
+    for entry in move incoming.into_entries() {
+        let tid = entry.0
+        let item = entry.1
+        let replace = if merged.get_view(tid) is .Some(existing) {
+            item.length > existing.length || (existing.internal_format == 0 && item.internal_format != 0)
+        } else {
+            true
+        }
+        if replace {
+            merged.insert(tid, item)
+        }
+    }
+}
+
+/// Assembles the parsed capture; merges root-level textures with command-level ones.
+pub fn State.finish(move st: State, move root: gprof.parser.root.Root) -> gprof.model.ParsedCapture {
+    let canvas_w: u32 = root.canvas.width ?? 0
+    let canvas_h: u32 = root.canvas.height ?? 0
+
+    if st.current_pass.draw_count > 0 {
+        let cp = st.current_pass
+        st.passes.push(move cp)
+    }
+
+    for i in 0..st.passes.len() {
+        let pt = classify_pass(st.passes[i].fbo_name, st.passes[i].shaders)
+        st.passes[i].pass_type = pt
+        st.passes[i].drawing_buffer = (canvas_w, canvas_h)
+    }
+    for i in 0..st.draws.len() {
+        st.draws[i].drawing_buffer = (canvas_w, canvas_h)
+    }
+
+    let merged = root.raw_textures
+    merge_raw_textures(mut merged, move st.raw_textures)
+    let (textures, total_tex_bytes) = gprof.parser.textures.compile_textures(merged, st.tex_draw_counts, st.tex_bound_units, st.tex_uniform_names)
+    textures.sort_by { a, b => b.length.cmp(a.length) }
+
+    let programs = compile_programs(move st.program_draw_counts, move st.program_shaders)
+
+    let total_particles: u64 = 0
+    for p in st.particles {
+        total_particles += p.particle_count
+    }
+    let fbo_set = Set.new<str>()
+    for p in st.passes {
+        fbo_set.insert(p.fbo_name.clone())
+    }
+
+    st.summary.total_commands = st.cmd_index
+    st.summary.total_texture_bytes = total_tex_bytes
+    st.summary.total_textures_count = textures.len()
+    st.summary.unique_programs = programs.len()
+    st.summary.particle_systems_count = st.particles.len()
+    st.summary.total_particles = total_particles
+    st.summary.active_fbo_count = fbo_set.len()
+    st.state_changes.total_redundant_calls = st.state_changes.redundant_depth_mask
+        + st.state_changes.redundant_color_mask
+        + st.state_changes.redundant_blend_toggles
+        + st.state_changes.redundant_cull_toggles
+        + st.state_changes.redundant_depth_test
+        + st.state_changes.redundant_fbo_binds
+        + st.state_changes.redundant_texture_binds
+        + st.state_changes.redundant_vao_binds
+        + st.state_changes.redundant_use_program
+
+    let cap = gprof.model.ParsedCapture.new()
+    cap.canvas = .Some(root.canvas)
+    cap.context = .Some(root.context)
+    cap.memory = root.memory
+    cap.summary = st.summary
+    cap.state_changes = st.state_changes
+    cap.textures = textures
+    cap.programs = programs
+    cap.draws = st.draws
+    cap.passes = st.passes
+    cap.particles = st.particles
+    cap.uploads = st.uploads
+    cap.buffer_uploads = st.buffer_uploads
+    cap.uniform_commands = st.uniform_commands
+    cap
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+priv fn feed_commands(mut st: State, raw: str, start_idx: u64) -> u64 fails { std.json.Bad } {
+    let arr = std.json.Cursor.new(raw)
+    let it = arr
+    let idx = start_idx
+    while it.next_elem()? is .Some(el) {
+        st.on_command(el.raw()?, idx)?
+        idx += 1
+    }
+    idx
+}
+
+test "depthMask, blend and colorMask redundancy" {
+    let st = State.new()
+    st.begin(100, 50, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"depthMask","commandArguments":[false]},
+        {"name":"depthMask","commandArguments":[false]},
+        {"name":"enable","commandArguments":[3042]},
+        {"name":"enable","commandArguments":[3042]},
+        {"name":"disable","commandArguments":[3042]},
+        {"name":"disable","commandArguments":[3042]},
+        {"name":"colorMask","commandArguments":[true,true,true,false]},
+        {"name":"colorMask","commandArguments":[true,true,true,false]}
+    ]"##, 0)?
+    assert n == 8
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    let sc = cap.state_changes
+    assert sc.depth_mask_calls == 2
+    assert sc.redundant_depth_mask == 1
+    assert sc.blend_toggle_calls == 4
+    assert sc.redundant_blend_toggles == 2
+    assert sc.color_mask_calls == 2
+    assert sc.redundant_color_mask == 1
+    assert sc.total_redundant_calls == 4
+    assert cap.summary.total_commands == 8
+}
+
+test "useProgram and bindTexture redundancy" {
+    let st = State.new()
+    st.begin(100, 50, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"useProgram","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLProgram","id":7}}]},
+        {"name":"useProgram","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLProgram","id":7}}]},
+        {"name":"useProgram","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLProgram","id":8}}]},
+        {"name":"activeTexture","commandArguments":[33985]},
+        {"name":"bindTexture","commandArguments":[3553,{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":42}}]},
+        {"name":"bindTexture","commandArguments":[3553,{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":42}}]},
+        {"name":"bindTexture","commandArguments":[3553,{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":43}}]},
+        {"name":"bindTexture","commandArguments":[3553,{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":43}}]}
+    ]"##, 0)?
+    assert n == 8
+    assert st.tex_bound_units.contains(42)
+    assert st.tex_bound_units.contains(43)
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    assert cap.summary.use_program_calls == 3
+    assert cap.summary.redundant_use_program == 1
+    assert cap.summary.texture_bind_calls == 4
+    let sc = cap.state_changes
+    assert sc.use_program_calls == 3
+    assert sc.redundant_use_program == 1
+    assert sc.texture_bind_calls == 4
+    assert sc.redundant_texture_binds == 2
+    assert sc.total_redundant_calls == 3
+}
+
+test "drawElements glow shader with black glowColor" {
+    let st = State.new()
+    st.begin(800, 600, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"drawElements","commandArguments":[4,6,5123,0],
+         "stackTrace":["Mesh._draw (b.js:1)"],
+         "DrawCall":{
+           "shaders":[{"source":"#version 300 es\n#define SHADER_NAME glowMapGeneration\n#define GLOW 1\nvoid main(){}\n"}],
+           "uniforms":[{"name":"glowColor","type":"vec4","value":[0,0,0,1]},{"name":"uTex","type":"SAMPLER_2D","value":1}],
+           "attributes":[{"name":"position","bufferLength":120}]
+         }},
+        {"name":"drawElements","commandArguments":[4,9,5123,0],
+         "DrawCall":{
+           "shaders":[{"source":"#define SHADER_NAME glowMapGeneration\n"}],
+           "uniforms":[{"name":"glowColor","type":"vec4","value":[0,0,0,1]},{"name":"uEmissive","type":"SAMPLER_2D","value":{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":42}}}],
+           "attributes":[{"name":"position","bufferLength":0}]
+         }}
+    ]"##, 0)?
+    assert n == 2
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    let s = cap.summary
+    assert s.draw_calls == 2
+    assert s.draw_elements == 2
+    assert s.triangles == 5
+    assert s.glow_total_draws == 2
+    assert s.glow_total_triangles == 5
+    assert s.glow_black_draws == 1
+    assert s.glow_black_triangles == 2
+    assert s.glow_active_draws == 1
+    assert s.glow_active_triangles == 3
+    assert cap.draws.len() == 2
+    let d0 = cap.draws[0]
+    assert d0.is_glow_pass
+    assert d0.is_black_glow
+    assert d0.shader_name == "glowMapGeneration"
+    assert d0.samplers.len() == 1
+    assert d0.samplers[0] == "uTex"
+    assert d0.vertex_buffer_bytes == 120
+    assert d0.vertex_count_estimate == 10
+    assert d0.stack_component == .Some("Mesh")
+    if d0.glow_color is .Some(gc) {
+        assert gc[0] == 0.0
+        assert gc[1] == 0.0
+        assert gc[2] == 0.0
+        assert gc[3] == 1.0
+    } else {
+        assert false
+    }
+    assert !cap.draws[1].is_black_glow
+    assert cap.passes.len() == 1
+    assert cap.passes[0].pass_type == "GlowLayer Generation"
+}
+
+test "uniformMatrix4fv duplicate payload is redundant" {
+    let st = State.new()
+    st.begin(800, 600, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"useProgram","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLProgram","id":7}}]},
+        {"name":"uniformMatrix4fv","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLUniformLocation","id":200}},[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],false],"stackTrace":["M.set (m.js:1)"]},
+        {"name":"uniformMatrix4fv","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLUniformLocation","id":200}},[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],false],"stackTrace":["M.set (m.js:1)"]},
+        {"name":"uniformMatrix4fv","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLUniformLocation","id":201}},[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],false],"stackTrace":["M.set (m.js:1)"]}
+    ]"##, 0)?
+    assert n == 4
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    assert cap.summary.uniform_calls == 3
+    assert cap.summary.redundant_uniform_calls == 1
+    assert cap.summary.uniform_bytes == 192
+    assert cap.summary.redundant_uniform_bytes == 64
+    assert cap.uniform_commands.len() == 3
+    let u0 = cap.uniform_commands[0]
+    assert u0.command_index == 1
+    assert u0.name == "uniformMatrix4fv"
+    assert u0.location_id == .Some(200)
+    assert u0.bytes == 64
+    assert !u0.is_redundant
+    assert u0.stack_caller == .Some("M.set (m.js:1)")
+    assert cap.uniform_commands[1].is_redundant
+    assert !cap.uniform_commands[2].is_redundant
+}
+
+test "bufferSubData duplicate sample and bufferData bracket size" {
+    let st = State.new()
+    st.begin(800, 600, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"bufferSubData","commandArguments":[34962,0,[1,2,3,4,5]],"stackTrace":["Buf.update (b.js:4)"]},
+        {"name":"bufferSubData","commandArguments":[34962,0,[1,2,3,4,5]],"stackTrace":["Buf.update (b.js:4)"]},
+        {"name":"bufferSubData","commandArguments":[34962,16,[1,2,3]]},
+        {"name":"bufferSubData","commandArguments":[34962,0,{"b":2,"a":1,"c":3}]},
+        {"name":"bufferData","commandArguments":[34963,{"__SPECTOR_Object_TAG":{"typeName":"WebGLBuffer","id":3}}],"stackTrace":["Buf.up (b.js:4)"],"text":"gl.bufferData(target, Uint16Array[..(128)..], usage)"}
+    ]"##, 0)?
+    assert n == 5
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    assert cap.summary.buffer_subdata_calls == 4
+    assert cap.summary.duplicate_buffer_uploads == 1
+    assert cap.buffer_uploads.len() == 5
+    let b0 = cap.buffer_uploads[0]
+    assert b0.command_index == 0
+    assert b0.name == "bufferSubData"
+    assert b0.target == 34962
+    assert b0.target_name == "ARRAY_BUFFER"
+    assert b0.offset == 0
+    assert b0.size_bytes == 20
+    assert b0.data_sample == .Some("1, 2, 3, 4")
+    assert !b0.is_duplicate
+    assert b0.stack_trace.len() == 1
+    assert b0.stack_trace[0] == "Buf.update (b.js:4)"
+    assert cap.buffer_uploads[1].command_index == 1
+    assert cap.buffer_uploads[1].is_duplicate
+    let b2 = cap.buffer_uploads[2]
+    assert b2.command_index == 2
+    assert b2.offset == 16
+    assert b2.size_bytes == 12
+    assert b2.data_sample == .Some("1, 2, 3")
+    assert !b2.is_duplicate
+    let b3 = cap.buffer_uploads[3]
+    assert b3.command_index == 3
+    assert b3.offset == 0
+    assert b3.size_bytes == 12
+    assert b3.data_sample == .Some("1, 2, 3")
+    assert !b3.is_duplicate
+    let b4 = cap.buffer_uploads[4]
+    assert b4.command_index == 4
+    assert b4.name == "bufferData"
+    assert b4.target == 34963
+    assert b4.target_name == "ELEMENT_ARRAY_BUFFER"
+    assert b4.offset == 0
+    assert b4.size_bytes == 512
+    assert b4.data_sample == .None
+    assert !b4.is_duplicate
+}
+
+test "bindFramebuffer splits render passes" {
+    let st = State.new()
+    st.begin(640, 480, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"bindFramebuffer","commandArguments":[36160,{"__SPECTOR_Object_TAG":{"typeName":"WebGLFramebuffer","id":4,"displayText":"OffscreenA"}}]},
+        {"name":"drawElements","commandArguments":[4,6,5123,0],"stackTrace":["Mesh._draw (b.js:1)"],"DrawCall":{"shaders":[{"source":"#define SHADER_NAME glowMapGeneration\n"}]}},
+        {"name":"bindFramebuffer","commandArguments":[36160,{"__SPECTOR_Object_TAG":{"typeName":"WebGLFramebuffer","id":5,"displayText":"Default Backbuffer"}}]},
+        {"name":"drawArrays","commandArguments":[4,0,3],"DrawCall":{"shaders":[{"source":"#define SHADER_NAME pbrMain\n"}]}},
+        {"name":"bindFramebuffer","commandArguments":[36160,{"__SPECTOR_Object_TAG":{"typeName":"WebGLFramebuffer","id":5,"displayText":"Default Backbuffer"}}]}
+    ]"##, 0)?
+    assert n == 5
+    let r = gprof.parser.root.Root.new()
+    r.set_canvas(r##"{"width":640,"height":480}"##)?
+    let cap = st.finish(move r)
+    let s = cap.summary
+    assert s.fbo_bind_calls == 3
+    assert s.active_fbo_count == 2
+    assert s.draw_calls == 2
+    assert s.draw_elements == 1
+    assert s.draw_arrays == 1
+    assert s.triangles == 3
+    assert cap.state_changes.redundant_fbo_binds == 1
+    assert cap.state_changes.total_redundant_calls == 1
+    assert cap.passes.len() == 2
+    let p0 = cap.passes[0]
+    assert p0.pass_index == 0
+    assert p0.fbo_name == "OffscreenA"
+    assert p0.pass_type == "GlowLayer Generation"
+    assert p0.draw_count == 1
+    assert p0.triangles == 2
+    assert p0.points == 0
+    assert p0.shaders.len() == 1
+    assert p0.shaders[0] == "glowMapGeneration"
+    assert p0.start_command == 0
+    assert p0.viewport_width == .Some(640)
+    assert p0.viewport_height == .Some(480)
+    assert p0.drawing_buffer == (640, 480)
+    assert p0.vram_bytes == 2457600
+    if p0.scissor is .Some(_) { assert false }
+    let p1 = cap.passes[1]
+    assert p1.pass_index == 1
+    assert p1.fbo_name == "Default Backbuffer"
+    assert p1.pass_type == "Overlay / Weapon Camera"
+    assert p1.draw_count == 1
+    assert p1.triangles == 1
+    assert p1.shaders.len() == 1
+    assert p1.shaders[0] == "pbrMain"
+    assert p1.start_command == 2
+    assert p1.viewport_width == .Some(640)
+    assert p1.viewport_height == .Some(480)
+    assert p1.drawing_buffer == (640, 480)
+    assert p1.vram_bytes == 2457600
+    assert cap.draws.len() == 2
+    assert cap.draws[0].fbo_name == "OffscreenA"
+    assert cap.draws[0].pass_index == 0
+    assert cap.draws[1].fbo_name == "Default Backbuffer"
+    assert cap.draws[1].pass_index == 1
+}
+
+test "viewport, scissor, VAO and texImage2D tracking" {
+    let st = State.new()
+    st.begin(800, 600, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"viewport","commandArguments":[0,0,400,300]},
+        {"name":"enable","commandArguments":[3089]},
+        {"name":"scissor","commandArguments":[10,20,300,200]},
+        {"name":"bindVertexArray","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLVertexArrayObject","id":9}}]},
+        {"name":"bindVertexArray","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLVertexArrayObject","id":9}}]},
+        {"name":"bindVertexArray","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLVertexArrayObject","id":10}}]},
+        {"name":"texImage2D","commandArguments":[3553,0,32856,64,32,0,6408,5121],"stackTrace":["Tex.up (t.js:1)"]},
+        {"name":"drawArrays","commandArguments":[4,0,6]}
+    ]"##, 0)?
+    assert n == 8
+    let r = gprof.parser.root.Root.new()
+    r.set_canvas(r##"{"width":800,"height":600}"##)?
+    let cap = st.finish(move r)
+    let s = cap.summary
+    assert s.dynamic_uploads_count == 1
+    assert s.draw_arrays == 1
+    assert s.triangles == 2
+    let sc = cap.state_changes
+    assert sc.vao_bind_calls == 3
+    assert sc.redundant_vao_binds == 1
+    assert sc.total_redundant_calls == 1
+    assert cap.uploads.len() == 1
+    let up = cap.uploads[0]
+    assert up.command_index == 6
+    assert up.name == "texImage2D"
+    assert up.target == 3553
+    assert up.width == 64
+    assert up.height == 32
+    assert up.format == 6408
+    assert up.tex_type == 5121
+    assert up.stack_trace.len() == 1
+    assert up.stack_trace[0] == "Tex.up (t.js:1)"
+    assert cap.draws.len() == 1
+    let d = cap.draws[0]
+    assert d.viewport.width == 400
+    assert d.viewport.height == 300
+    assert d.scissor.enabled
+    assert d.scissor.rect.x == 10
+    assert d.scissor.rect.y == 20
+    assert d.scissor.rect.width == 300
+    assert d.scissor.rect.height == 200
+    assert d.drawing_buffer == (800, 600)
+    assert cap.passes.len() == 1
+    let p = cap.passes[0]
+    assert p.pass_type == "Main Scene (Color + Depth)"
+    assert p.viewport_width == .Some(400)
+    assert p.viewport_height == .Some(300)
+    assert p.vram_bytes == 960000
+    assert p.drawing_buffer == (800, 600)
+    if p.scissor is .Some(_) { assert false }
+}
+
+test "finish on empty capture" {
+    let st = State.new()
+    st.begin(320, 200, gprof.parser.root.InitState.new())
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    let s = cap.summary
+    assert s.total_commands == 0
+    assert s.draw_calls == 0
+    assert s.draw_elements == 0
+    assert s.draw_arrays == 0
+    assert s.triangles == 0
+    assert s.unique_programs == 0
+    assert s.use_program_calls == 0
+    assert s.texture_bind_calls == 0
+    assert s.fbo_bind_calls == 0
+    assert s.active_fbo_count == 0
+    assert s.dynamic_uploads_count == 0
+    assert s.buffer_subdata_calls == 0
+    assert s.duplicate_buffer_uploads == 0
+    assert s.uniform_calls == 0
+    assert s.total_texture_bytes == 0
+    assert s.total_textures_count == 0
+    assert s.glow_total_draws == 0
+    assert s.particle_systems_count == 0
+    assert s.total_particles == 0
+    assert cap.state_changes.total_redundant_calls == 0
+    assert cap.draws.len() == 0
+    assert cap.passes.len() == 0
+    assert cap.textures.len() == 0
+    assert cap.programs.len() == 0
+    assert cap.particles.len() == 0
+    assert cap.uploads.len() == 0
+    assert cap.buffer_uploads.len() == 0
+    assert cap.uniform_commands.len() == 0
+    assert cap.memory.buffer_memory_bytes == 0
+    assert cap.memory.texture_memory_bytes == 0
+    if cap.canvas is .Some(c) {
+        assert c.width == .None
+        assert c.height == .None
+    } else {
+        assert false
+    }
+}
+
+test "programs and particle systems from draws" {
+    let st = State.new()
+    st.begin(800, 600, gprof.parser.root.InitState.new())
+    let n = feed_commands(mut st, r##"[
+        {"name":"useProgram","commandArguments":[{"__SPECTOR_Object_TAG":{"typeName":"WebGLProgram","id":7}}]},
+        {"name":"drawElements","commandArguments":[4,6,5123,0],"stackTrace":["ParticleSystem.update (p.js:1)"],"DrawCall":{"shaders":[{"source":"#define SHADER_NAME gpuUpdateParticles\n"}],"uniforms":[{"name":"tex","type":"SAMPLER_2D","value":{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":42}}}]}},
+        {"name":"drawElementsInstanced","commandArguments":[4,3,5125,0,4],"stackTrace":["ParticleSystem.render (p.js:2)"],"DrawCall":{"shaders":[{"source":"#define SHADER_NAME gpuRenderParticles\n"}]}}
+    ]"##, 0)?
+    assert n == 3
+    let r = gprof.parser.root.Root.new()
+    let cap = st.finish(move r)
+    let s = cap.summary
+    assert s.unique_programs == 1
+    assert s.draw_calls == 2
+    assert s.draw_elements == 1
+    assert s.draw_elements_instanced == 1
+    assert s.index_16bit_draws == 1
+    assert s.index_32bit_draws == 1
+    assert s.triangles == 6
+    assert s.particle_systems_count == 1
+    assert s.total_particles == 6
+    assert s.total_textures_count == 1
+    assert s.total_texture_bytes == 0
+    assert cap.programs.len() == 1
+    let p = cap.programs[0]
+    assert p.id == 7
+    assert p.draw_count == 2
+    assert p.shader_name == "gpuUpdateParticles"
+    assert p.defines.len() == 0
+    assert !p.is_pbr
+    assert cap.particles.len() == 1
+    let pt = cap.particles[0]
+    assert pt.update_draw_index == 0
+    assert pt.render_draw_index == .Some(1)
+    assert pt.particle_count == 6
+    assert pt.quads_rendered == 12
+    assert pt.is_transform_feedback
+    assert cap.draws.len() == 2
+    assert cap.draws[0].shader_name == "gpuUpdateParticles"
+    assert cap.draws[0].triangles == 2
+    assert cap.draws[0].stack_component == .Some("ParticleSystem")
+    assert cap.draws[1].shader_name == "gpuRenderParticles"
+    assert cap.draws[1].is_instanced
+    assert cap.draws[1].instance_count == 4
+    assert cap.draws[1].triangles == 4
+    assert cap.textures.len() == 1
+    let t = cap.textures[0]
+    assert t.id == 42
+    assert t.draw_count == 1
+    assert t.bound_units.len() == 0
+    assert t.uniform_names.len() == 1
+    assert t.uniform_names[0] == "tex"
+}
+
+test "finish merges root and command textures" {
+    let st = State.new()
+    st.begin(800, 600, gprof.parser.root.InitState.new())
+    let r = gprof.parser.root.Root.new()
+    r.raw_textures.insert(7, gprof.parser.textures.RawTexData {
+        width: 16,
+        height: 16,
+        format: 6408,
+        internal_format: 0,
+        tex_type: 5121,
+        length: 100,
+        is_compressed: false,
+        target: "TEXTURE_2D",
+    })
+    let n = feed_commands(mut st, r##"[
+        {"name":"drawArrays","commandArguments":[4,0,3],"DrawCall":{"shaders":[{"source":"#define SHADER_NAME s\n"}],"uniforms":[{"name":"colorTex","type":"SAMPLER_2D","value":{"__SPECTOR_Object_TAG":{"typeName":"WebGLTexture","id":7},"__SPECTOR_Object_CustomData":{"width":8,"height":8,"format":6408,"internalFormat":32856,"type":5121,"length":50,"isCompressed":false,"target":"TEXTURE_2D"}}}]}}
+    ]"##, 0)?
+    assert n == 1
+    let cap = st.finish(move r)
+    assert cap.summary.total_textures_count == 1
+    assert cap.summary.total_texture_bytes > 0
+    assert cap.textures.len() == 1
+    let t = cap.textures[0]
+    assert t.id == 7
+    assert t.width == 8
+    assert t.height == 8
+    assert t.internal_format == 32856
+    assert t.draw_count == 1
+    assert t.uniform_names.len() == 1
+    assert t.uniform_names[0] == "colorTex"
+}
+
+test "on_command propagates structural json errors" {
+    let st = State.new()
+    st.begin(10, 10, gprof.parser.root.InitState.new())
+    let ok1 = try {
+        st.on_command(r#"{"name":"depthMask","commandArguments":[false"#, 0)?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    assert !ok1
+    let ok2 = try {
+        st.on_command(r#"{"name":"depthMask","commandArguments":[false],"junk":[1,"#, 0)?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    assert !ok2
+}

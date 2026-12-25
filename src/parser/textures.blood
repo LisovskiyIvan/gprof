@@ -1,0 +1,598 @@
+namespace gprof.parser.textures
+
+// Texture discovery and VRAM compilation.
+// CONTRACT (port target): `collect` walks an arbitrary raw JSON value and records every
+// `__SPECTOR_Object_TAG` of typeName `WebGLTexture` into `map`, merging by id with the rule
+// "newer wins when its `length` is larger or the stored `internalFormat` was 0".
+// Base64 `visual` previews must be skipped without materializing them.
+
+pub struct RawTexData {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub format: u32 = 0
+    pub internal_format: u32 = 0
+    pub tex_type: u32 = 0
+    pub length: u64 = 0
+    pub is_compressed: bool = false
+    pub target: str = ""
+}
+
+pub fn RawTexData.new() -> RawTexData { RawTexData {} }
+
+/// Insertion log of a Rust `FxHashSet<u32>`: distinct keys in first-insertion order plus
+/// the number of `insert` attempts on already present keys before each of them
+/// (`gaps[len]` counts the attempts after the last new key). Rust reserves table capacity
+/// on every attempt, so the attempts are needed to replay the layout exactly.
+pub struct UnitLog {
+    pub units: Vec<u32> = []
+    pub gaps: Vec<u64> = [0]
+}
+
+pub fn UnitLog.new() -> UnitLog { UnitLog {} }
+
+/// Same as `UnitLog`, for `FxHashSet<String>`.
+pub struct NameLog {
+    pub names: Vec<str> = []
+    pub gaps: Vec<u64> = [0]
+}
+
+pub fn NameLog.new() -> NameLog { NameLog {} }
+
+priv fn is_power_of_two_u32(n: u32) -> bool {
+    if n == 0 { return false }
+    (n & (n - 1)) == 0
+}
+
+// JSON helpers mirror `serde_json::Value::get(..).and_then(as_*)`: a missing field or a
+// value of the wrong JSON kind yields the same default; malformed JSON still fails `Bad`.
+
+pub fn obj_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    if c.kind()? is .Object {
+        return c.opt_field(key)?
+    }
+    .None
+}
+
+priv fn field_u64(c: std.json.Cursor, key: str, fallback: u64) -> u64 fails { std.json.Bad } {
+    if obj_field(c, key)? is .Some(v) {
+        if v.kind()? is .Number {
+            return try { v.as_u64()? } catch { std.json.Bad { .. } => fallback }
+        }
+    }
+    fallback
+}
+
+pub fn field_u64_opt(c: std.json.Cursor, key: str) -> Option<u64> fails { std.json.Bad } {
+    if obj_field(c, key)? is .Some(v) {
+        if v.kind()? is .Number {
+            return try { .Some(v.as_u64()?) } catch { std.json.Bad { .. } => .None }
+        }
+    }
+    .None
+}
+
+priv fn field_bool(c: std.json.Cursor, key: str) -> bool fails { std.json.Bad } {
+    if obj_field(c, key)? is .Some(v) {
+        if v.kind()? is .Bool {
+            return v.as_bool()?
+        }
+    }
+    false
+}
+
+priv fn field_str(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    if obj_field(c, key)? is .Some(v) {
+        if v.kind()? is .Str {
+            return v.as_str()?
+        }
+    }
+    ""
+}
+
+// Rust `parser/cmd.rs` guard: a `visual` raw value can only hold a Spector tag when a `{`
+// appears after its first byte. Base64 data URLs contain none and are skipped undecoded.
+priv fn may_hold_tag(c: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let b = c.raw()?
+    if b.len() <= 1 { return false }
+    for i in 1..b.len() {
+        if b[i] == '{' { return true }
+    }
+    false
+}
+
+priv fn record_texture(c: std.json.Cursor, mut map: Map<u32, RawTexData>) fails { std.json.Bad } {
+    if obj_field(c, "__SPECTOR_Object_TAG")? is .Some(tag) {
+        if field_str(tag, "typeName")? == "WebGLTexture" {
+            if field_u64_opt(tag, "id")? is .Some(id_raw) {
+                let id = id_raw.to_u32()
+                let item = RawTexData.new()
+                if obj_field(c, "__SPECTOR_Object_CustomData")? is .Some(cd) {
+                    item.width = field_u64(cd, "width", 0)?.to_u32()
+                    item.height = field_u64(cd, "height", 0)?.to_u32()
+                    item.format = field_u64(cd, "format", 0)?.to_u32()
+                    item.internal_format = field_u64(cd, "internalFormat", 0)?.to_u32()
+                    item.tex_type = field_u64(cd, "type", 0)?.to_u32()
+                    item.length = field_u64(cd, "length", 0)?
+                    item.is_compressed = field_bool(cd, "isCompressed")?
+                        || gprof.gl_enum.is_compressed_format(item.internal_format)
+                        || gprof.gl_enum.is_compressed_format(item.format)
+                    item.target = field_str(cd, "target")?
+                }
+                let replace = if map.get_view(id) is .Some(existing) {
+                    item.length > existing.length || (existing.internal_format == 0 && item.internal_format != 0)
+                } else {
+                    true
+                }
+                if replace {
+                    map.insert(id, item)
+                }
+            }
+        }
+    }
+}
+
+// Recursion is bounded by `std.json.MAX_DEPTH` (the cursor enforces the same ceiling on
+// nested child cursors), preserving Rust's ordered depth-first `Value` walk.
+priv fn walk(c: std.json.Cursor, depth: u64, mut map: Map<u32, RawTexData>) fails { std.json.Bad } {
+    if depth > std.json.MAX_DEPTH {
+        fail std.json.Bad { at: c.offset(), expected: "json depth", found: .Other }
+    }
+    match c.kind()? {
+        .Object => {
+            record_texture(c, mut map)?
+            let it = c
+            while it.next_field()? is .Some(f) {
+                if f.key_eq("visual") && !may_hold_tag(f.value)? {
+                    continue
+                }
+                walk(f.value, depth + 1, mut map)?
+            }
+        }
+        .Array => {
+            let it = c
+            while it.next_elem()? is .Some(e) {
+                walk(e, depth + 1, mut map)?
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn collect(raw: [u8], mut map: Map<u32, RawTexData>) fails { std.json.Bad } {
+    walk(std.json.Cursor.new(raw), 0, mut map)?
+}
+
+/// Cheap necessary condition for `collect`: only objects carrying the Spector tag key can
+/// record a texture, so a slice without that key is skipped without walking it. Callers
+/// keep validating the slice elsewhere (the command walk already does), so this only
+/// avoids the redundant traversal.
+pub fn may_contain_texture(raw: [u8]) -> bool {
+    let needle = std.bytes.of_str("__SPECTOR_Object_TAG")
+    std.bytes.find(raw, 0, raw.len(), needle) < raw.len()
+}
+
+/// Port target: `classify_texture_category` from `parser/helpers.rs`.
+priv fn names_contain(lowered: [str], keywords: [str]) -> bool {
+    for u in lowered {
+        for kw in keywords {
+            if u.contains(kw) { return true }
+        }
+    }
+    false
+}
+
+pub fn classify_texture_category(uniform_names: [str], internal_format: u32, format: u32, type_val: u32, width: u32, height: u32, target: str) -> gprof.model.TextureUsageCategory {
+    let lowered: Vec<str> = []
+    for u in uniform_names {
+        lowered.push(std.text.ascii_lower_str(u))
+    }
+
+    let is_anim = names_contain(lowered.view_of(), [
+        "vat",
+        "bone",
+        "palette",
+        "additive",
+        "motion",
+        "velocity",
+        "morph",
+        "upperadditive",
+        "upperwholebody",
+        "random",
+        "noise",
+        "lut",
+        "curve",
+        "ramp",
+        "data",
+    ])
+    if is_anim {
+        return .GpuAnimationData
+    }
+
+    // 1D buffer textures (e.g. 16384x1 or 1x16384) are data/LUT textures
+    if (width > 0 && height > 0) && (width == 1 || height == 1) {
+        return .GpuAnimationData
+    }
+
+    let is_rt = names_contain(lowered.view_of(), [
+        "blur",
+        "kernel",
+        "merge",
+        "depth",
+        "shadow",
+        "fbo",
+        "pass",
+        "rtt",
+    ])
+    if is_rt {
+        return .RenderTarget
+    }
+
+    let is_color = names_contain(lowered.view_of(), [
+        "diffuse",
+        "albedo",
+        "color",
+        "base",
+        "bump",
+        "normal",
+        "specular",
+        "emissive",
+        "reflectivity",
+        "mask",
+        "star",
+        "sky",
+        "lightmap",
+        "ambient",
+        "opacity",
+    ])
+    if is_color {
+        return .ColorMaterial
+    }
+
+    // Format-based heuristic: Float / Half-Float without explicit color sampler names is data
+    if gprof.gl_enum.is_float_or_half_float(internal_format, format, type_val) {
+        return .GpuAnimationData
+    }
+
+    // Extreme aspect ratio (e.g. Nx1 or 1xN or > 8:1 ratio with height > 2000)
+    if (width > 0 && height > 0) && ((height.to_u64() > width.to_u64() * 8) || (width.to_u64() > height.to_u64() * 8)) {
+        return .GpuAnimationData
+    }
+
+    if target == "TEXTURE_CUBE_MAP" {
+        return .ColorMaterial
+    }
+
+    if internal_format != 0 || format != 0 {
+        return .ColorMaterial
+    }
+
+    .Unknown
+}
+
+/// Port target: `compile_textures` from `parser/helpers.rs`; returns (textures sorted by
+/// VRAM bytes descending, total VRAM bytes). Ties preserve Rust's FxHashMap iteration
+/// order via `gprof.hash_order.order_u32`; bound_units/uniform_names preserve Rust's
+/// FxHashSet iteration order via `order_u32_attempts`/`order_str_attempts`, replayed from
+/// the insertion logs the parser recorded.
+priv fn ordered_units(log: UnitLog) -> Vec<u32> {
+    let sord = gprof.hash_order.order_u32_attempts(log.units.clone(), log.gaps.clone())
+    let outs: Vec<u32> = []
+    for pos in sord { outs.push(log.units[pos]) }
+    outs
+}
+
+priv fn ordered_names(log: NameLog) -> Vec<str> {
+    let sord = gprof.hash_order.order_str_attempts(log.names.clone(), log.gaps.clone())
+    let outs: Vec<str> = []
+    for pos in sord { outs.push(log.names[pos].clone()) }
+    outs
+}
+
+priv fn display_format(format: u32, is_compressed: bool) -> str {
+    if format == 0 {
+        if is_compressed { return "—" }
+        return "UNKNOWN"
+    }
+    gprof.gl_enum.format_name(format)
+}
+
+priv fn display_type(tex_type: u32, is_compressed: bool) -> str {
+    if tex_type == 0 {
+        if is_compressed { return "—" }
+        return "UNKNOWN"
+    }
+    gprof.gl_enum.type_name(tex_type)
+}
+
+priv fn build_texture_item(
+    tid: u32,
+    raw: RawTexData,
+    draw_cnt: u64,
+    units: Vec<u32>,
+    unames: Vec<str>,
+) -> (gprof.model.TextureItem, u64) {
+    let is_pot = raw.width > 0 && raw.height > 0 && is_power_of_two_u32(raw.width) && is_power_of_two_u32(raw.height)
+    let (vram_bytes, base_bytes, mip_levels, comp_status, method) = gprof.gl_enum.calculate_texture_memory(raw.width, raw.height, raw.internal_format, raw.format, raw.tex_type, raw.target, raw.length)
+    let category = classify_texture_category(unames.view_of(), raw.internal_format, raw.format, raw.tex_type, raw.width, raw.height, raw.target)
+    let is_compressed = comp_status == .Compressed
+    let format_display = display_format(raw.format, is_compressed)
+    let type_display = display_type(raw.tex_type, is_compressed)
+    let item = gprof.model.TextureItem {
+        id: tid,
+        width: raw.width,
+        height: raw.height,
+        format: raw.format,
+        format_name: format_display,
+        internal_format: raw.internal_format,
+        internal_format_name: gprof.gl_enum.format_name(raw.internal_format),
+        tex_type: raw.tex_type,
+        type_name: type_display,
+        length: vram_bytes,
+        base_bytes: base_bytes,
+        mip_levels: mip_levels,
+        is_compressed: is_compressed,
+        compression_status: comp_status,
+        estimation_method: method,
+        category: category,
+        target: raw.target.clone(),
+        draw_count: draw_cnt,
+        bound_units: units.clone(),
+        uniform_names: unames.clone(),
+        is_pot: is_pot,
+    }
+    (item, vram_bytes)
+}
+
+pub fn compile_textures(raw_textures: Map<u32, RawTexData>, tex_draw_counts: Map<u32, u64>, tex_bound_units: Map<u32, UnitLog>, tex_uniform_names: Map<u32, NameLog>) -> (Vec<gprof.model.TextureItem>, u64) {
+    let textures: Vec<gprof.model.TextureItem> = []
+    let total_texture_bytes: u64 = 0
+
+    // Rust iterates `FxHashMap<u32, RawTexData>` in hashbrown bucket order.
+    let keys: Vec<u32> = raw_textures.keys_view().to_vec()
+    let order = gprof.hash_order.order_u32(keys.clone())
+    for pos in order {
+        let tid = keys[pos]
+        if raw_textures.get_view(tid) is .Some(raw) {
+            let draw_cnt: u64 = tex_draw_counts.lookup(tid) ?? 0
+            // Rust reads these out of FxHashSet<u32> / FxHashSet<String>, i.e. in hashbrown
+            // bucket order rather than insertion order; replay the layout from the
+            // recorded attempt stream.
+            let units: Vec<u32> = if tex_bound_units.lookup(tid) is .Some(log) {
+                ordered_units(log)
+            } else { [] }
+            let unames: Vec<str> = if tex_uniform_names.lookup(tid) is .Some(log) {
+                ordered_names(log)
+            } else { [] }
+            let (item, vram_bytes) = build_texture_item(tid, raw, draw_cnt, units, unames)
+            total_texture_bytes += vram_bytes
+            textures.push(item)
+        }
+    }
+
+    textures.sort_by { a, b => b.length.cmp(a.length) }
+    (textures, total_texture_bytes)
+}
+
+test "collect: finds a WebGLTexture object" {
+    let raw = "{\"nested\": [{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 42}, \"__SPECTOR_Object_CustomData\": {\"width\": 256, \"height\": 128, \"format\": 6408, \"internalFormat\": 32856, \"type\": 5121, \"length\": 65536, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}]}"
+    let map: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    collect(raw, mut map)?
+    assert map.len() == 1
+    assert map.contains(42)
+    let fallback: (u32, u32, u32, u32, u32, u64, bool, str) = (0, 0, 0, 0, 0, 0, false, "missing")
+    let (w, h, f, inf, tt, len, comp, target) = if map.get_view(42) is .Some(t) {
+        (t.width, t.height, t.format, t.internal_format, t.tex_type, t.length, t.is_compressed, t.target.clone())
+    } else {
+        fallback
+    }
+    assert w == 256
+    assert h == 128
+    assert f == 6408
+    assert inf == 32856
+    assert tt == 5121
+    assert len == 65536
+    assert !comp
+    assert target == "TEXTURE_2D"
+}
+
+test "collect: non-texture tag and wrong id type are ignored" {
+    let raw = "[{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLProgram\", \"id\": 1}}, {\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": \"oops\"}}, {\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\"}}]"
+    let map: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    collect(raw, mut map)?
+    assert map.len() == 0
+}
+
+test "collect: compressed flag from format and typed custom data fallback" {
+    let raw = "{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 3}, \"__SPECTOR_Object_CustomData\": {\"width\": \"bad\", \"height\": 4, \"format\": 37492, \"internalFormat\": null, \"type\": -5, \"length\": 10.5, \"isCompressed\": \"no\", \"target\": 7}}"
+    let map: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    collect(raw, mut map)?
+    assert map.len() == 1
+    if map.get_view(3) is .Some(t) {
+        assert t.width == 0
+        assert t.height == 4
+        assert t.format == 37492
+        assert t.internal_format == 0
+        assert t.tex_type == 0
+        assert t.length == 0
+        assert t.is_compressed
+        assert t.target == ""
+    } else {
+        assert false
+    }
+}
+
+test "collect: merge rule keeps larger length and replaces zero internal_format" {
+    let first = "{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 9}, \"__SPECTOR_Object_CustomData\": {\"width\": 16, \"height\": 16, \"format\": 6408, \"internalFormat\": 0, \"type\": 5121, \"length\": 500, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}"
+    let second = "{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 9}, \"__SPECTOR_Object_CustomData\": {\"width\": 16, \"height\": 16, \"format\": 6408, \"internalFormat\": 32856, \"type\": 5121, \"length\": 100, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}"
+    let third = "{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 9}, \"__SPECTOR_Object_CustomData\": {\"width\": 32, \"height\": 32, \"format\": 6408, \"internalFormat\": 0, \"type\": 5121, \"length\": 800, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}"
+    let fourth = "{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 9}, \"__SPECTOR_Object_CustomData\": {\"width\": 8, \"height\": 8, \"format\": 6408, \"internalFormat\": 32856, \"type\": 5121, \"length\": 900, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}"
+    let fifth = "{\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 9}, \"__SPECTOR_Object_CustomData\": {\"width\": 8, \"height\": 8, \"format\": 6408, \"internalFormat\": 32856, \"type\": 5121, \"length\": 900, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}"
+    let map: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    collect(first, mut map)?
+    assert (if map.get_view(9) is .Some(t) { t.length } else { 0 }) == 500
+    // zero stored internal_format is replaced even when length is smaller
+    collect(second, mut map)?
+    assert (if map.get_view(9) is .Some(t) { t.length } else { 0 }) == 100
+    assert (if map.get_view(9) is .Some(t) { t.internal_format } else { 0 }) == 32856
+    // larger length wins
+    collect(third, mut map)?
+    assert (if map.get_view(9) is .Some(t) { t.length } else { 0 }) == 800
+    assert (if map.get_view(9) is .Some(t) { t.internal_format } else { 0 }) == 0
+    collect(fourth, mut map)?
+    assert (if map.get_view(9) is .Some(t) { t.length } else { 0 }) == 900
+    // equal length, both internal_format non-zero: existing entry stays
+    collect(fifth, mut map)?
+    assert (if map.get_view(9) is .Some(t) { t.length } else { 0 }) == 900
+    assert map.len() == 1
+}
+
+test "collect: visual base64 preview is skipped" {
+    let b64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+    let raw = "{\"visual\": \"${b64}\", \"keep\": {\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 5}, \"__SPECTOR_Object_CustomData\": {\"width\": 2, \"height\": 2, \"format\": 6408, \"internalFormat\": 6408, \"type\": 5121, \"length\": 16, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}}"
+    let map: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    collect(raw, mut map)?
+    assert map.len() == 1
+    assert map.contains(5)
+    // A visual string containing a brace is walked as a string only, never decoded as JSON.
+    let raw2 = "{\"visual\": \"data:image/svg+xml;base64,AAAA{__SPECTOR_Object_TAG__}AAAA\", \"keep\": {\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 8}, \"__SPECTOR_Object_CustomData\": {\"width\": 2, \"height\": 2, \"format\": 6408, \"internalFormat\": 6408, \"type\": 5121, \"length\": 16, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}}"
+    collect(raw2, mut map)?
+    assert map.len() == 2
+    assert map.contains(8)
+}
+
+test "visual guard skips base64 spans without a brace" {
+    assert !may_hold_tag(std.json.Cursor.new("\"data:image/png;base64,AAAA\""))?
+    assert may_hold_tag(std.json.Cursor.new("\"data:image/svg+xml;base64,AA{AA\""))?
+    assert may_hold_tag(std.json.Cursor.new("{\"x\":{}}"))?
+    assert !may_hold_tag(std.json.Cursor.new("{}"))?
+    assert !may_hold_tag(std.json.Cursor.new("1"))?
+}
+
+test "collect: visual raw object with nested tag is still walked" {
+    let raw = "{\"visual\": {\"__SPECTOR_Object_TAG\": {\"typeName\": \"WebGLTexture\", \"id\": 6}, \"__SPECTOR_Object_CustomData\": {\"width\": 4, \"height\": 4, \"format\": 6408, \"internalFormat\": 6408, \"type\": 5121, \"length\": 64, \"isCompressed\": false, \"target\": \"TEXTURE_2D\"}}}"
+    let map: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    collect(raw, mut map)?
+    assert map.contains(6)
+}
+
+test "classify_texture_category branches" {
+    // animation keyword
+    assert classify_texture_category(["u_boneMatrix"], 0, 0, 0, 0, 0, "") == .GpuAnimationData
+    // 1D buffer texture
+    assert classify_texture_category([], 0, 0, 0, 16384, 1, "") == .GpuAnimationData
+    // render target keyword
+    assert classify_texture_category(["u_blurTex"], 0, 0, 0, 64, 64, "") == .RenderTarget
+    // colour keyword (case lowered)
+    assert classify_texture_category(["u_AlbedoMap"], 0, 0, 0, 64, 64, "") == .ColorMaterial
+    // float fallback without keyword names
+    assert classify_texture_category([], 34836, 0, 0, 64, 64, "") == .GpuAnimationData
+    // extreme aspect ratio
+    assert classify_texture_category([], 0, 0, 0, 1000, 9000, "") == .GpuAnimationData
+    // cube map target
+    assert classify_texture_category([], 0, 0, 0, 64, 64, "TEXTURE_CUBE_MAP") == .ColorMaterial
+    // non-zero format fallback
+    assert classify_texture_category([], 0, 6408, 0, 64, 64, "TEXTURE_2D") == .ColorMaterial
+    // all zero -> unknown
+    assert classify_texture_category([], 0, 0, 0, 0, 0, "") == .Unknown
+}
+
+test "may_contain_texture prefilter" {
+    assert !may_contain_texture(std.bytes.of_str("{\"a\":1}"))
+    assert !may_contain_texture(std.bytes.of_str("[1,2,3]"))
+    assert may_contain_texture(std.bytes.of_str("{\"__SPECTOR_Object_TAG\":{\"typeName\":\"WebGLTexture\",\"id\":1}}"))
+    assert may_contain_texture(std.bytes.of_str("x__SPECTOR_Object_TAGy"))
+}
+
+test "compile_textures: compressed display and POT" {
+    let raws: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    raws.insert(5, RawTexData {
+        width: 64,
+        height: 64,
+        format: 0,
+        internal_format: 37492,
+        tex_type: 0,
+        length: 0,
+        is_compressed: false,
+        target: "",
+    })
+    let draw_counts: Map<u32, u64> = Map.new<u32, u64>()
+    draw_counts.insert(5, 12)
+    let bound: Map<u32, UnitLog> = Map.new<u32, UnitLog>()
+    let unit_log = UnitLog { units: [3], gaps: [0, 0] }
+    bound.insert(5, unit_log)
+    let uniform: Map<u32, NameLog> = Map.new<u32, NameLog>()
+    let name_log = NameLog { names: ["u_tex"], gaps: [0, 0] }
+    uniform.insert(5, name_log)
+
+    let (textures, total) = compile_textures(raws, draw_counts, bound, uniform)
+    assert textures.len() == 1
+    assert total == 2744
+    let t = textures[0]
+    assert t.id == 5
+    assert t.is_pot
+    assert t.is_compressed
+    assert t.compression_status == .Compressed
+    assert t.estimation_method == .FormatCalculation
+    assert t.mip_levels == 7
+    assert t.length == 2744
+    assert t.base_bytes == 2048
+    assert t.format_name == "—"
+    assert t.type_name == "—"
+    assert t.internal_format_name == "COMPRESSED_RGB8_ETC2"
+    assert t.category == .ColorMaterial
+    assert t.draw_count == 12
+    assert t.bound_units.len() == 1
+    assert t.bound_units[0] == 3
+    assert t.uniform_names.len() == 1
+    assert t.uniform_names[0] == "u_tex"
+}
+
+test "compile_textures: UNKNOWN display, non-POT and descending sort" {
+    let raws: Map<u32, RawTexData> = Map.new<u32, RawTexData>()
+    raws.insert(1, RawTexData {
+        width: 64,
+        height: 64,
+        format: 0,
+        internal_format: 0,
+        tex_type: 0,
+        length: 1234,
+        is_compressed: false,
+        target: "",
+    })
+    raws.insert(2, RawTexData {
+        width: 100,
+        height: 50,
+        format: 6408,
+        internal_format: 32856,
+        tex_type: 5121,
+        length: 0,
+        is_compressed: false,
+        target: "TEXTURE_2D",
+    })
+    let draw_counts: Map<u32, u64> = Map.new<u32, u64>()
+    let bound: Map<u32, UnitLog> = Map.new<u32, UnitLog>()
+    let uniform: Map<u32, NameLog> = Map.new<u32, NameLog>()
+
+    let (textures, total) = compile_textures(raws, draw_counts, bound, uniform)
+    assert textures.len() == 2
+    // id 2 is 100x50 RGBA8 = 20_000 bytes, id 1 falls back to raw length 1234
+    assert total == 21_234
+    assert textures[0].id == 2
+    assert textures[1].id == 1
+    assert !textures[0].is_pot
+    assert textures[0].format_name == "RGBA"
+    assert textures[0].type_name == "UNSIGNED_BYTE"
+    assert textures[0].draw_count == 0
+    assert textures[0].bound_units.len() == 0
+    assert textures[0].uniform_names.len() == 0
+    assert textures[1].is_pot
+    assert textures[1].format_name == "UNKNOWN"
+    assert textures[1].type_name == "UNKNOWN"
+    assert textures[1].internal_format_name == "UNKNOWN"
+    assert textures[1].compression_status == .Unknown
+    assert textures[1].estimation_method == .EstimatedFallback
+    assert textures[1].category == .Unknown
+    assert textures[1].length == 1234
+    assert textures[1].base_bytes == 1234
+    assert textures[1].mip_levels == 1
+}

@@ -1,0 +1,24 @@
+# Texture Compression & NPOT Audit
+
+- Total Textures in Frame: **42**
+- Uncompressed Color Textures: **23** (732.6 MB)
+- Theoretical KTX2 (ASTC / BC7) Savings: **549.5 MB** (~75% color VRAM upper bound)
+- GPU Animation / VAT Data Textures: **91.3 MB** (Half-Float experimental test savings: 45.7 MB)
+- Block-Compressed Textures: **6** (31.5 MB)
+- Non-Power-of-Two (NPOT) Textures: **10** (WebGL 2 compliant; check CLAMP_TO_EDGE for WebGL 1 fallback)
+
+## Non-Power-of-Two (NPOT) Textures List
+
+| ID | Dimensions | Memory | Category | Draws |
+|---|---|---|---|---|
+| #41 | 3840x2160 | **31.6 MB** | Color / Material | 398 |
+| #34 | 1920x1080 | **7.9 MB** | Color / Material | 234 |
+| #33 | 1920x1080 | **7.9 MB** | Color / Material | 218 |
+| #36 | 1920x1080 | **7.9 MB** | Color / Material | 0 |
+| #40 | 2048x1000 | **7.8 MB** | Color / Material | 370 |
+| #12 | 1536x1024 | **6.0 MB** | Color / Material | 363 |
+| #13 | 1000x700 | **2.7 MB** | Color / Material | 382 |
+| #35 | 960x540 | **2.0 MB** | Color / Material | 240 |
+| #15 | 600x600 | **1.4 MB** | Color / Material | 395 |
+| #14 | 300x180 | **210.9 KB** | Color / Material | 1265 |
+

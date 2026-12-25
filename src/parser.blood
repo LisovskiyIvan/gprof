@@ -1,0 +1,402 @@
+namespace gprof.parser
+
+// Streaming capture parser: reads the capture through a bounded window, so peak RSS is
+// window + parsed model instead of whole-file + parsed model.
+
+pub enum ParseError {
+    Truncated { at: u64 }
+    Malformed { at: u64, expected: str }
+}
+
+priv struct Fill {
+    eof: bool = false
+}
+
+priv struct Scan {
+    gz: bool
+    win: Vec<u8> = []
+    file_off: u64 = 0
+    inbuf: std.bytes.Bytes
+    in_off: u64 = 0
+    src_eof: bool = false
+    scratch: std.bytes.Bytes
+    dec: std.compress.gzip.Decoder
+    eof: bool = false
+}
+
+priv fn Scan.new(gz: bool) -> Scan {
+    Scan {
+        gz: gz,
+        inbuf: std.bytes.Bytes.with_capacity(gprof.reader.IN_CHUNK),
+        scratch: std.bytes.Bytes.with_capacity(gprof.reader.IN_CHUNK),
+        dec: std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: 1_099_511_627_776 }),
+    }
+}
+
+priv fn Scan.fill_gz(mut s: Scan, fd: std.os.Fd) -> Fill needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    // Only the first gzip member is decoded, like flate2's `GzDecoder`: once a member is
+    // complete, anything after it (another member or trailing garbage) is ignored, and a
+    // decoder error past that point is not an error.
+    if s.dec.members() >= 1 { return Fill { eof: true } }
+    if s.in_off >= s.inbuf.len() && !s.src_eof {
+        s.inbuf.clear()
+        let got = std.sys.Fs.read_at(fd, s.file_off, gprof.reader.IN_CHUNK, mut s.inbuf)?
+        s.file_off += got
+        s.in_off = 0
+        if got == 0 { s.src_eof = true }
+    }
+    let consumed: u64 = 0
+    let produced: u64 = 0
+    if s.in_off < s.inbuf.len() {
+        try {
+            let (c, p) = s.dec.push_bounded(s.inbuf.view_of()[s.in_off..], gprof.reader.CHUNK, mut s.win)?
+            consumed = c
+            produced = p
+        } catch {
+            e => { if s.dec.members() < 1 { fail e } }
+        }
+        s.in_off += consumed
+    }
+    // The decoder stages input and may emit nothing until the source ends, so the tail has to
+    // be drained with `finish_bounded` once the file is exhausted; otherwise a small `.gz`
+    // yields an empty window. The bound keeps the window from swallowing the whole member.
+    let tail: u64 = 0
+    if s.dec.members() < 1 && s.src_eof && !s.dec.is_finished() {
+        try {
+            tail = s.dec.finish_bounded(gprof.reader.CHUNK, mut s.win)?
+        } catch {
+            e => { if s.dec.members() < 1 { fail e } }
+        }
+    }
+    let stalled = s.src_eof && produced + tail == 0
+    Fill { eof: s.dec.members() >= 1 || s.dec.is_finished() || stalled }
+}
+
+priv fn Scan.fill(mut s: Scan, fd: std.os.Fd) -> Fill needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    if s.gz {
+        return s.fill_gz(fd)?
+    }
+    let got = gprof.reader.fill_plain(fd, s.file_off, gprof.reader.CHUNK, mut s.win, mut s.scratch)?
+    s.file_off += got
+    Fill { eof: got < gprof.reader.CHUNK }
+}
+
+priv fn Scan.fill_once(mut s: Scan, fd: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    let f = s.fill(fd)?
+    if f.eof { s.eof = true }
+}
+
+priv fn Scan.skip_ws_filled(mut s: Scan, fd: std.os.Fd, from: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    let a = gprof.reader.skip_ws(s.win.view_of(), from)
+    while a >= s.win.len() && !s.eof {
+        s.fill_once(fd)?
+        a = gprof.reader.skip_ws(s.win.view_of(), a)
+    }
+    a
+}
+
+priv fn next_mode(pr: gprof.reader.Prog) -> bool {
+    if pr.array_ended { return true }
+    !pr.in_commands
+}
+
+priv struct ObjStep {
+    done: bool = false
+    tail: u64 = 0
+    start: u64 = 0
+    mode_root: bool = false
+}
+
+priv fn Scan.past_array_close(mut s: Scan, fd: std.os.Fd, at_in: u64, mode_root_in: bool) -> (u64, bool) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, ParseError } {
+    let at = at_in
+    let mode_root = mode_root_in
+    if !mode_root && s.win[at] == ']' {
+        mode_root = true
+        at = s.skip_ws_filled(fd, at + 1)?
+        if at >= s.win.len() { fail ParseError.Truncated { at: at } }
+    }
+    (at, mode_root)
+}
+
+priv fn Scan.advance(mut s: Scan, fd: std.os.Fd, at: u64, mode_root: bool, start_in: u64) -> ObjStep needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, ParseError } {
+    let start = start_in
+    if mode_root {
+        if s.win[at] == '}' {
+            return ObjStep { done: true, tail: at + 1, start: start, mode_root: mode_root }
+        }
+        if s.win[at] != ',' {
+            fail ParseError.Malformed { at: at, expected: "," }
+        }
+        start = at
+        s.win[start] = '{'
+    } else {
+        if s.win[at] != ',' {
+            fail ParseError.Malformed { at: at, expected: "," }
+        }
+        start = at
+        s.win[start] = '['
+    }
+    if start > gprof.reader.COMPACT_AT {
+        let tail = s.win.slice(start, s.win.len())
+        s.win = tail
+        start = 0
+    }
+    if !s.eof {
+        s.fill_once(fd)?
+    }
+    ObjStep { done: false, tail: 0, start: start, mode_root: mode_root }
+}
+
+priv fn Scan.try_step(mut s: Scan, start: u64, mode_root: bool, mut root: gprof.parser.root.Root, mut st: gprof.parser.commands.State, mut pr: gprof.reader.Prog) fails { ParseError } {
+    try {
+        if mode_root {
+            scan_root(s.win.view_of(), start, mut root, mut st, mut pr)?
+        } else {
+            scan_array(s.win.view_of(), start, mut st, mut pr)?
+        }
+    } catch {
+        std.json.Bad { .. } => ()
+        _ => ?
+    }
+}
+
+priv fn Scan.object_step(mut s: Scan, fd: std.os.Fd, start: u64, mode_root_in: bool, mut root: gprof.parser.root.Root, mut st: gprof.parser.commands.State) -> ObjStep needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, ParseError } {
+    let pr = gprof.reader.Prog.new(start)
+    s.try_step(start, mode_root_in, mut root, mut st, mut pr)?
+    if pr.done {
+        return ObjStep { done: true, tail: pr.next, start: start, mode_root: mode_root_in }
+    }
+    let mode_root = next_mode(pr)
+    if !pr.consumed {
+        let at = gprof.reader.skip_ws(s.win.view_of(), pr.next)
+        if s.eof { fail ParseError.Truncated { at: at } }
+        s.fill_once(fd)?
+        return ObjStep { done: false, tail: 0, start: start, mode_root: mode_root }
+    }
+    let at = s.skip_ws_filled(fd, pr.next)?
+    if at >= s.win.len() { fail ParseError.Truncated { at: at } }
+    let (at2, mode2) = s.past_array_close(fd, at, mode_root)?
+    return s.advance(fd, at2, mode2, start)?
+}
+
+priv fn Scan.run_object(mut s: Scan, fd: std.os.Fd, start_in: u64, mut root: gprof.parser.root.Root, mut st: gprof.parser.commands.State) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, ParseError } {
+    let start = start_in
+    let mode_root = true
+    let tail: u64 = 0
+    while true {
+        let step = s.object_step(fd, start, mode_root, mut root, mut st)?
+        if step.done {
+            tail = step.tail
+            break
+        }
+        start = step.start
+        mode_root = step.mode_root
+    }
+    tail
+}
+
+priv fn Scan.resolve_root_array(mut s: Scan, fd: std.os.Fd, start: u64) -> (gprof.parser.root.Root, gprof.parser.commands.State, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, ParseError } {
+    let parsed = false
+    let root = gprof.parser.root.Root.new()
+    let st = gprof.parser.commands.State.new()
+    let tail_at: u64 = 0
+    let tries: u64 = 0
+    while !parsed {
+        let r2 = gprof.parser.root.Root.new()
+        let s2 = gprof.parser.commands.State.new()
+        try {
+            tail_at = scan_root_array(s.win.view_of(), start, mut r2, mut s2)?
+            root = r2
+            st = s2
+            parsed = true
+        } catch {
+            std.json.Bad { .. } => ()
+            _ => ?
+        }
+        if parsed { break }
+        if s.eof { fail ParseError.Truncated { at: start } }
+        tries += 1
+        if tries > 4 { fail ParseError.Malformed { at: start, expected: "root array inside one window" } }
+        s.fill_once(fd)?
+    }
+    (root, st, tail_at)
+}
+
+priv fn Scan.check_trailing(mut s: Scan, fd: std.os.Fd, tail: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, ParseError } {
+    while true {
+        let t = gprof.reader.skip_ws(s.win.view_of(), tail)
+        if t < s.win.len() { fail ParseError.Malformed { at: t, expected: "end of input" } }
+        if s.eof { break }
+        s.fill_once(fd)?
+    }
+}
+
+/// Root field kinds, resolved before the value is read (a key view must not outlive the pull).
+/// Kind 4 is a known field that only carries embedded textures; kind 5 is an unknown key, which
+/// serde ignores.
+priv fn root_kind(key: [u8]) -> u64 {
+    if std.json.key_eq(key, "canvas") { 0 }
+    else if std.json.key_eq(key, "context") { 1 }
+    else if std.json.key_eq(key, "initState") { 2 }
+    else if std.json.key_eq(key, "memory") { 3 }
+    else if std.json.key_eq(key, "analyses") { 4 }
+    else if std.json.key_eq(key, "endState") { 4 }
+    else if std.json.key_eq(key, "endTime") { 4 }
+    else if std.json.key_eq(key, "frameMemory") { 4 }
+    else if std.json.key_eq(key, "startTime") { 4 }
+    else if std.json.key_eq(key, "listenCommandsStartTime") { 4 }
+    else if std.json.key_eq(key, "listenCommandsEndTime") { 4 }
+    else { 5 }
+}
+
+priv fn feed_root_field(mut root: gprof.parser.root.Root, kind: u64, raw: [u8], at: u64) fails { ParseError } {
+    try {
+        if kind == 0 { root.set_canvas(raw)? }
+        else if kind == 1 { root.set_context(raw)? }
+        else if kind == 2 { root.set_init(raw)? }
+        else if kind == 3 { root.set_memory(raw)? }
+        else if kind == 4 { root.collect_textures(raw)? }
+    } catch {
+        std.json.Bad { .. } => fail ParseError.Malformed { at: at, expected: "root field" }
+    }
+}
+
+priv fn scan_command_elems(
+    mut p: std.json.Pull,
+    start: u64,
+    mut st: gprof.parser.commands.State,
+    mut pr: gprof.reader.Prog,
+) fails { std.json.Bad, ParseError } {
+    while p.next_elem_kind()? is .Some(_k) {
+        let raw = p.read_raw()?
+        let idx = st.cmd_index
+        try {
+            st.on_command(raw, idx)?
+        } catch {
+            std.json.Bad { .. } => fail ParseError.Malformed { at: start, expected: "command object" }
+        }
+        st.cmd_index = idx + 1
+        pr.items += 1
+        pr.consumed = true
+        pr.next = start + p.offset()
+    }
+    pr.in_commands = false
+    pr.next = start + p.offset()
+}
+
+/// Scans root fields from a window whose `start` byte is `{` (possibly patched in).
+priv fn scan_root(
+    win: [u8],
+    start: u64,
+    mut root: gprof.parser.root.Root,
+    mut st: gprof.parser.commands.State,
+    mut pr: gprof.reader.Prog,
+) fails { std.json.Bad, ParseError } {
+    let p = std.json.Pull.new(win[start..])
+    p.enter_object()?
+    while p.next_field_key()? is .Some(key) {
+        if std.json.key_eq(key, "commands") {
+            p.enter_array()?
+            pr.in_commands = true
+            st.begin(root.canvas.width ?? 0, root.canvas.height ?? 0, root.init_for_begin())
+            scan_command_elems(mut p, start, mut st, mut pr)?
+        } else {
+            let kind = root_kind(key)
+            let raw = p.read_raw()?
+            feed_root_field(mut root, kind, raw, start)?
+            pr.consumed = true
+            pr.next = start + p.offset()
+        }
+    }
+    pr.next = start + p.offset()
+    pr.done = true
+}
+
+/// Root given as a JSON array. serde maps array elements positionally onto the `CaptureRoot`
+/// fields: canvas, context, memory, initState, analyses, endState, endTime, frameMemory,
+/// startTime, listenCommandsStartTime, listenCommandsEndTime, commands. Returns the window
+/// offset just past the array.
+priv fn scan_root_array(
+    win: [u8],
+    start: u64,
+    mut root: gprof.parser.root.Root,
+    mut st: gprof.parser.commands.State,
+) -> u64 fails { std.json.Bad, ParseError } {
+    let p = std.json.Pull.new(win[start..])
+    p.enter_array()?
+    let idx: u64 = 0
+    while p.next_elem_kind()? is .Some(_k) {
+        if idx >= 12 { fail ParseError.Malformed { at: start + p.offset(), expected: "at most 12 root fields" } }
+        if idx == 11 {
+            p.enter_array()?
+            st.begin(root.canvas.width ?? 0, root.canvas.height ?? 0, root.init_for_begin())
+            while p.next_elem_kind()? is .Some(_k2) {
+                let raw = p.read_raw()?
+                let ci = st.cmd_index
+                try {
+                    st.on_command(raw, ci)?
+                } catch {
+                    std.json.Bad { .. } => fail ParseError.Malformed { at: start, expected: "command object" }
+                }
+                st.cmd_index = ci + 1
+            }
+        } else {
+            let raw = p.read_raw()?
+            let kind = if idx == 0 { 0 } else if idx == 1 { 1 } else if idx == 2 { 3 } else if idx == 3 { 2 } else { 4 }
+            feed_root_field(mut root, kind, raw, start)?
+        }
+        idx += 1
+    }
+    start + p.offset()
+}
+
+/// Resumes inside the `commands` array; the window's `start` byte is `[` (possibly patched in).
+priv fn scan_array(
+    win: [u8],
+    start: u64,
+    mut st: gprof.parser.commands.State,
+    mut pr: gprof.reader.Prog,
+) fails { std.json.Bad, ParseError } {
+    let p = std.json.Pull.new(win[start..])
+    p.enter_array()?
+    pr.in_commands = true
+    scan_command_elems(mut p, start, mut st, mut pr)?
+    pr.array_ended = true
+}
+
+/// Parses a capture file (`.json` or `.json.gz`) into the model.
+pub fn parse_file(path: str) -> gprof.model.ParsedCapture needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error, std.json.Bad, ParseError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close(move fd)?
+    let head = gprof.reader.read_head(fd, 2)?
+    let gz = gprof.reader.looks_gzip(head.view_of())
+    let s = Scan.new(gz)
+
+    let first = s.fill(fd)?
+    s.eof = first.eof
+    while s.win.len() == 0 && !s.eof {
+        s.fill_once(fd)?
+    }
+
+    let root = gprof.parser.root.Root.new()
+    let st = gprof.parser.commands.State.new()
+    let start = gprof.reader.skip_ws(s.win.view_of(), 0)
+    if start >= s.win.len() { fail ParseError.Truncated { at: start } }
+
+    let tail_at: u64 = 0
+    if s.win[start] == '[' {
+        // A root array is not a real capture; it is scanned whole inside one window.
+        let (r2, s2, t2) = s.resolve_root_array(fd, start)?
+        root = r2
+        st = s2
+        tail_at = t2
+    } else if s.win[start] == '{' {
+        tail_at = s.run_object(fd, start, mut root, mut st)?
+    } else {
+        fail ParseError.Malformed { at: start, expected: "root object" }
+    }
+
+    // serde_json refuses trailing data after the root value; only whitespace may follow.
+    s.check_trailing(fd, tail_at)?
+    gprof.parser.commands.State.finish(move st, move root)
+}

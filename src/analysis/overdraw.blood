@@ -1,0 +1,632 @@
+namespace gprof.analysis.overdraw
+
+pub struct OverdrawAnalysisResult {
+    pub total_screen_pixels: u64 = 0
+    pub backbuffer_resolution: (u32, u32)
+    pub total_shaded_pixels_estimate: u64 = 0
+    pub overdraw_factor: f64 = 0.0
+    pub estimated_screenspace_coverage: f64 = 0.0
+    pub postprocess_quad_coverage: f64 = 0.0
+    pub geometry_coverage: f64 = 0.0
+    pub fullscreen_quad_passes: u64 = 0
+    pub blended_draw_calls: u64 = 0
+    pub blended_triangles: u64 = 0
+    pub early_z_broken_draws: u64 = 0
+    pub pass_overdraw: Vec<PassOverdrawItem> = []
+    pub risk_level: str = ""
+    pub methodology_disclaimer: str = ""
+    pub recommendations: Vec<str> = []
+}
+
+pub fn OverdrawAnalysisResult.new() -> OverdrawAnalysisResult { OverdrawAnalysisResult { backbuffer_resolution: (0, 0) } }
+
+pub struct PassOverdrawItem {
+    pub pass_index: u64 = 0
+    pub fbo_name: str = ""
+    pub resolution: (u32, u32)
+    pub draw_count: u64 = 0
+    pub quad_draws: u64 = 0
+    pub opaque_draws: u64 = 0
+    pub blended_draws: u64 = 0
+    pub blended_triangles: u64 = 0
+    pub quad_multiplier: f64 = 0.0
+    pub geometry_multiplier: f64 = 0.0
+    pub estimated_fillrate_multiplier: f64 = 0.0
+    pub estimated_shaded_pixels: u64 = 0
+    pub fillrate_pressure: str = ""
+}
+
+pub fn PassOverdrawItem.new() -> PassOverdrawItem { PassOverdrawItem { resolution: (0, 0) } }
+
+
+impl std.Json for OverdrawAnalysisResult {
+    fn to_json(x: OverdrawAnalysisResult, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"total_screen_pixels\":")
+        std.Json.to_json(x.total_screen_pixels, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"backbuffer_resolution\":")
+        gprof.model.put_u32_pair(x.backbuffer_resolution, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"total_shaded_pixels_estimate\":")
+        std.Json.to_json(x.total_shaded_pixels_estimate, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"overdraw_factor\":")
+        std.Json.to_json(x.overdraw_factor, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"estimated_screenspace_coverage\":")
+        std.Json.to_json(x.estimated_screenspace_coverage, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"postprocess_quad_coverage\":")
+        std.Json.to_json(x.postprocess_quad_coverage, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"geometry_coverage\":")
+        std.Json.to_json(x.geometry_coverage, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"fullscreen_quad_passes\":")
+        std.Json.to_json(x.fullscreen_quad_passes, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"blended_draw_calls\":")
+        std.Json.to_json(x.blended_draw_calls, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"blended_triangles\":")
+        std.Json.to_json(x.blended_triangles, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"early_z_broken_draws\":")
+        std.Json.to_json(x.early_z_broken_draws, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"pass_overdraw\":")
+        std.Json.to_json(x.pass_overdraw, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"risk_level\":")
+        std.Json.to_json(x.risk_level, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"methodology_disclaimer\":")
+        std.Json.to_json(x.methodology_disclaimer, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"recommendations\":")
+        std.Json.to_json(x.recommendations, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(_bytes: [u8], mut at: u64) -> OverdrawAnalysisResult fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "OverdrawAnalysisResult", found: .Open }
+    }
+    fn from_json_at(_bytes: [u8], mut at: u64, _depth: u64) -> OverdrawAnalysisResult fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "OverdrawAnalysisResult", found: .Open }
+    }
+    fn absent() -> OverdrawAnalysisResult fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "OverdrawAnalysisResult", found: .Open }
+    }
+}
+
+impl std.Json for PassOverdrawItem {
+    fn to_json(x: PassOverdrawItem, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"pass_index\":")
+        std.Json.to_json(x.pass_index, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"fbo_name\":")
+        std.Json.to_json(x.fbo_name, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"resolution\":")
+        gprof.model.put_u32_pair(x.resolution, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"draw_count\":")
+        std.Json.to_json(x.draw_count, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"quad_draws\":")
+        std.Json.to_json(x.quad_draws, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"opaque_draws\":")
+        std.Json.to_json(x.opaque_draws, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"blended_draws\":")
+        std.Json.to_json(x.blended_draws, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"blended_triangles\":")
+        std.Json.to_json(x.blended_triangles, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"quad_multiplier\":")
+        std.Json.to_json(x.quad_multiplier, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"geometry_multiplier\":")
+        std.Json.to_json(x.geometry_multiplier, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"estimated_fillrate_multiplier\":")
+        std.Json.to_json(x.estimated_fillrate_multiplier, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"estimated_shaded_pixels\":")
+        std.Json.to_json(x.estimated_shaded_pixels, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"fillrate_pressure\":")
+        std.Json.to_json(x.fillrate_pressure, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(_bytes: [u8], mut at: u64) -> PassOverdrawItem fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "PassOverdrawItem", found: .Open }
+    }
+    fn from_json_at(_bytes: [u8], mut at: u64, _depth: u64) -> PassOverdrawItem fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "PassOverdrawItem", found: .Open }
+    }
+    fn absent() -> PassOverdrawItem fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "PassOverdrawItem", found: .Open }
+    }
+}
+
+priv fn fmt1(x: f64) -> str {
+    std.text.fmt_f64_fixed_ties_even(x, 1)
+}
+
+priv fn canvas_resolution(capture: gprof.model.ParsedCapture) -> (u32, u32) {
+    let bb_width: u32 = 0
+    let bb_height: u32 = 0
+    if capture.canvas is .Some(c) {
+        if c.width is .Some(w) {
+            bb_width = w
+        }
+        if c.height is .Some(h) {
+            bb_height = h
+        }
+    }
+    (bb_width, bb_height)
+}
+
+priv fn first_pass_backbuffer_size(passes: [gprof.model.RenderPassItem]) -> Option<(u32, u32)> {
+    for p in passes {
+        if p.drawing_buffer.0 > 0 && p.drawing_buffer.1 > 0 {
+            return .Some(p.drawing_buffer)
+        }
+        let fbo_lower = std.text.lower(p.fbo_name)
+        if fbo_lower.contains("backbuffer") {
+            if p.viewport_width is .Some(w) {
+                if p.viewport_height is .Some(h) {
+                    if w > 0 && h > 0 {
+                        return .Some((w, h))
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn largest_pass_viewport(passes: [gprof.model.RenderPassItem], bb_width: u32, bb_height: u32) -> (u32, u32) {
+    let w_best = bb_width
+    let h_best = bb_height
+    // Fallback to highest pass viewport
+    for p in passes {
+        if p.viewport_width is .Some(w) {
+            if p.viewport_height is .Some(h) {
+                if w > w_best {
+                    w_best = w
+                    h_best = h
+                }
+            }
+        }
+    }
+    (w_best, h_best)
+}
+
+priv fn resolve_backbuffer_resolution(capture: gprof.model.ParsedCapture) -> (u32, u32) {
+    let (bb_width, bb_height) = canvas_resolution(capture)
+
+    if bb_width == 0 || bb_height == 0 {
+        if first_pass_backbuffer_size(capture.passes) is .Some(vp) {
+            bb_width = vp.0
+            bb_height = vp.1
+        }
+    }
+
+    if bb_width == 0 || bb_height == 0 {
+        let vp = largest_pass_viewport(capture.passes, bb_width, bb_height)
+        bb_width = vp.0
+        bb_height = vp.1
+    }
+
+    if bb_width == 0 || bb_height == 0 {
+        bb_width = 1920
+        bb_height = 1080
+    }
+    (bb_width, bb_height)
+}
+
+priv fn count_pass_draws(pass_draws: [gprof.model.DrawCallItem]) -> (u64, u64, u64, u64, u64) {
+    let quad_draws: u64 = 0
+    let opaque_draws: u64 = 0
+    let blended_draws: u64 = 0
+    let blended_tris: u64 = 0
+    let seen_blend = false
+    let pass_early_z_broken: u64 = 0
+
+    for d in pass_draws {
+        let is_quad = d.mode == 4 && d.triangles == 2
+        if is_quad {
+            quad_draws += 1
+        }
+
+        if d.blend_enabled {
+            blended_draws += 1
+            blended_tris += d.triangles
+            seen_blend = true
+        } else {
+            opaque_draws += 1
+            if seen_blend {
+                pass_early_z_broken += 1
+            }
+        }
+    }
+    (quad_draws, opaque_draws, blended_draws, blended_tris, pass_early_z_broken)
+}
+
+priv fn pass_multipliers(
+    quad_draws: u64,
+    opaque_draws: u64,
+    blended_draws: u64,
+    pass_early_z_broken: u64,
+    pass_empty: bool,
+) -> (f64, f64, f64) {
+    // Calculate fillrate multipliers:
+    // 1. Quads: each quad covers 100% of the viewport
+    let quad_multiplier = quad_draws.to_f64() * 1.0
+    // 2. Geometry: opaque base ~1.0x with Early-Z + blended additions
+    let opaque_geo_draws = opaque_draws.saturating_sub(quad_draws)
+    let opaque_coverage = if opaque_geo_draws > 0 {
+        1.0 + std.f64.min(pass_early_z_broken.to_f64() * 0.05, 2.0)
+    } else {
+        0.0
+    }
+    let blended_coverage = std.f64.min(blended_draws.to_f64() * 0.15, 4.0)
+    let geometry_multiplier = opaque_coverage + blended_coverage
+
+    let floor = if pass_empty { 0.0 } else { 0.1 }
+    let multiplier = std.f64.max(quad_multiplier + geometry_multiplier, floor)
+    (quad_multiplier, geometry_multiplier, multiplier)
+}
+
+priv fn fillrate_pressure_label(multiplier: f64) -> str {
+    if multiplier >= 3.0 {
+        "High Coverage"
+    } else if multiplier >= 1.8 {
+        "Moderate-High"
+    } else if multiplier >= 1.0 {
+        "Moderate"
+    } else {
+        "Low"
+    }
+}
+
+priv fn analyze_pass_overdraw(
+    pass_idx: u64,
+    pass: gprof.model.RenderPassItem,
+    pass_draws: [gprof.model.DrawCallItem],
+    bb_width: u32,
+    bb_height: u32,
+) -> (PassOverdrawItem, u64) {
+    let p_draw_count = pass.draw_count
+    let w: u32 = pass.viewport_width ?? bb_width
+    let h: u32 = pass.viewport_height ?? bb_height
+    let pass_pixels = w.to_u64() * h.to_u64()
+
+    let (quad_draws, opaque_draws, blended_draws, blended_tris, pass_early_z_broken) = count_pass_draws(pass_draws)
+    let (quad_multiplier, geometry_multiplier, multiplier) = pass_multipliers(
+        quad_draws,
+        opaque_draws,
+        blended_draws,
+        pass_early_z_broken,
+        pass_draws.is_empty(),
+    )
+    let shaded_pixels = (pass_pixels.to_f64() * multiplier).to_u64()
+    let pressure = fillrate_pressure_label(multiplier)
+
+    let item = PassOverdrawItem {
+        pass_index: pass_idx,
+        fbo_name: pass.fbo_name.clone(),
+        resolution: (w, h),
+        draw_count: p_draw_count,
+        quad_draws: quad_draws,
+        opaque_draws: opaque_draws,
+        blended_draws: blended_draws,
+        blended_triangles: blended_tris,
+        quad_multiplier: quad_multiplier,
+        geometry_multiplier: geometry_multiplier,
+        estimated_fillrate_multiplier: multiplier,
+        estimated_shaded_pixels: shaded_pixels,
+        fillrate_pressure: pressure,
+    }
+    (item, pass_early_z_broken)
+}
+
+priv fn screen_ratio(amount: u64, total_screen_pixels: u64) -> f64 {
+    if total_screen_pixels > 0 {
+        amount.to_f64() / total_screen_pixels.to_f64()
+    } else {
+        0.0
+    }
+}
+
+priv fn risk_level_for(overdraw_factor: f64) -> str {
+    if overdraw_factor >= 6.0 {
+        "Elevated Screen Coverage (High)"
+    } else if overdraw_factor >= 3.5 {
+        "Moderate-High Screen Coverage"
+    } else if overdraw_factor >= 2.0 {
+        "Moderate Screen Coverage"
+    } else {
+        "Low Screen Coverage"
+    }
+}
+
+priv fn build_overdraw_recommendations(
+    overdraw_factor: f64,
+    postprocess_quad_coverage: f64,
+    geometry_coverage: f64,
+    total_shaded_pixels_estimate: u64,
+    total_screen_pixels: u64,
+    fullscreen_quad_passes: u64,
+    early_z_broken_draws: u64,
+    total_blended_draws: u64,
+    total_blended_triangles: u64,
+) -> Vec<str> {
+    let recommendations: Vec<str> = []
+    if overdraw_factor >= 3.0 {
+        let factor = fmt1(overdraw_factor)
+        let quad_cov = fmt1(postprocess_quad_coverage)
+        let geo_cov = fmt1(geometry_coverage)
+        recommendations.push("[Calculated Estimate] Frame has an estimated ${factor}x screen-space coverage multiplier (approx. ${quad_cov}x from post-process quads, ${geo_cov}x from scene geometry & alpha blending; ${total_shaded_pixels_estimate} shaded pixel equivalents vs ${total_screen_pixels} native). On mobile or tile-based GPUs, high coverage increases memory bandwidth.")
+    }
+
+    if fullscreen_quad_passes >= 3 {
+        let quad_cov = fmt1(postprocess_quad_coverage)
+        recommendations.push("[Hypothesis / Candidate] ${fullscreen_quad_passes} full-screen post-processing passes detected (${quad_cov}x coverage). Verify whether blur, bloom, and glow FBOs can run at half (0.5x) or quarter (0.25x) resolution instead of 1.0x.")
+    }
+
+    if early_z_broken_draws > 0 {
+        recommendations.push("[Hypothesis / Candidate] ${early_z_broken_draws} opaque draw calls were submitted after alpha-blended draws within passes. If rendering 3D scene geometry after transparent meshes, reorder opaque objects first to maximize hardware Early-Z depth rejection (ignore if these are 2D HUD/overlay passes).")
+    }
+
+    if total_blended_draws > 25 {
+        recommendations.push("[Observed Fact] ${total_blended_draws} blended draws rendered ${total_blended_triangles} alpha triangles. Check GPU particle emitters and transparent billboards for dense multi-layer overlap.")
+    }
+    recommendations
+}
+
+pub fn analyze_overdraw(capture: gprof.model.ParsedCapture) -> OverdrawAnalysisResult {
+    // Determine backbuffer resolution
+    let (bb_width, bb_height) = resolve_backbuffer_resolution(capture)
+    let backbuffer_resolution = (bb_width, bb_height)
+    let total_screen_pixels = bb_width.to_u64() * bb_height.to_u64()
+
+    let pass_overdraw: Vec<PassOverdrawItem> = []
+    let total_shaded_pixels_estimate: u64 = 0
+    let total_quad_shaded_pixels: u64 = 0
+    let total_geometry_shaded_pixels: u64 = 0
+    let fullscreen_quad_passes: u64 = 0
+    let total_blended_draws: u64 = 0
+    let total_blended_triangles: u64 = 0
+    let early_z_broken_draws: u64 = 0
+
+    let draw_cursor: u64 = 0
+    for p_idx in 0..capture.passes.len() {
+        let pass = capture.passes[p_idx]
+        let p_draw_count = pass.draw_count
+        let len = capture.draws.len()
+        let start = if draw_cursor < len { draw_cursor } else { len }
+        let end = if draw_cursor + p_draw_count <= len { draw_cursor + p_draw_count } else { len }
+        let pass_draws: [gprof.model.DrawCallItem] = capture.draws[start..end]
+        draw_cursor += p_draw_count
+
+        let (item, pass_early_z_broken) = analyze_pass_overdraw(p_idx, pass, pass_draws, bb_width, bb_height)
+        let pass_pixels = item.resolution.0.to_u64() * item.resolution.1.to_u64()
+
+        total_blended_draws += item.blended_draws
+        total_blended_triangles += item.blended_triangles
+        early_z_broken_draws += pass_early_z_broken
+
+        if item.quad_draws > 0 {
+            fullscreen_quad_passes += 1
+        }
+
+        let quad_shaded = (pass_pixels.to_f64() * item.quad_multiplier).to_u64()
+        let geo_shaded = (pass_pixels.to_f64() * item.geometry_multiplier).to_u64()
+        total_quad_shaded_pixels += quad_shaded
+        total_geometry_shaded_pixels += geo_shaded
+        total_shaded_pixels_estimate += item.estimated_shaded_pixels
+
+        pass_overdraw.push(item)
+    }
+
+    let overdraw_factor = screen_ratio(total_shaded_pixels_estimate, total_screen_pixels)
+    let postprocess_quad_coverage = screen_ratio(total_quad_shaded_pixels, total_screen_pixels)
+    let geometry_coverage = screen_ratio(total_geometry_shaded_pixels, total_screen_pixels)
+
+    let estimated_screenspace_coverage = overdraw_factor
+
+    let risk_level = risk_level_for(overdraw_factor)
+
+    let methodology_disclaimer = "Heuristic estimate based on pass types, full-screen post-processing quads, and draw call counts. Does not model hardware Early-Z depth rejection, shader discard, occlusion culling, or exact mesh screen-space bounds. Without GPU fragment execution counters/timestamps, this represents screen coverage pressure rather than measured pixel fill bottleneck."
+
+    let recommendations = build_overdraw_recommendations(
+        overdraw_factor,
+        postprocess_quad_coverage,
+        geometry_coverage,
+        total_shaded_pixels_estimate,
+        total_screen_pixels,
+        fullscreen_quad_passes,
+        early_z_broken_draws,
+        total_blended_draws,
+        total_blended_triangles,
+    )
+
+    OverdrawAnalysisResult {
+        total_screen_pixels: total_screen_pixels,
+        backbuffer_resolution: backbuffer_resolution,
+        total_shaded_pixels_estimate: total_shaded_pixels_estimate,
+        overdraw_factor: overdraw_factor,
+        estimated_screenspace_coverage: estimated_screenspace_coverage,
+        postprocess_quad_coverage: postprocess_quad_coverage,
+        geometry_coverage: geometry_coverage,
+        fullscreen_quad_passes: fullscreen_quad_passes,
+        blended_draw_calls: total_blended_draws,
+        blended_triangles: total_blended_triangles,
+        early_z_broken_draws: early_z_broken_draws,
+        pass_overdraw: pass_overdraw,
+        risk_level: risk_level,
+        methodology_disclaimer: methodology_disclaimer,
+        recommendations: recommendations,
+    }
+}
+
+test "overdraw empty capture" {
+    let capture = gprof.model.ParsedCapture {}
+    let r = analyze_overdraw(capture)
+    assert r.backbuffer_resolution.0 == 1920 && r.backbuffer_resolution.1 == 1080
+    assert r.total_screen_pixels == 2_073_600
+    assert r.pass_overdraw.len() == 0
+    assert r.overdraw_factor == 0.0
+    assert r.risk_level == "Low Screen Coverage"
+    assert r.recommendations.len() == 0
+}
+
+test "overdraw one item" {
+    let capture = gprof.model.ParsedCapture {}
+    let canvas = gprof.model.CanvasInfo {
+        width: .Some(800),
+        height: .Some(600),
+    }
+    capture.canvas = .Some(canvas)
+    capture.passes.push(gprof.model.RenderPassItem {
+        pass_index: 0,
+        fbo_name: "Backbuffer",
+        draw_count: 1,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 0,
+        mode: 4,
+        triangles: 12,
+        drawing_buffer: (0, 0),
+    })
+    let r = analyze_overdraw(capture)
+    assert r.backbuffer_resolution.0 == 800 && r.backbuffer_resolution.1 == 600
+    assert r.total_screen_pixels == 480_000
+    assert r.pass_overdraw.len() == 1
+    assert r.pass_overdraw[0].draw_count == 1
+    assert r.pass_overdraw[0].opaque_draws == 1
+    assert r.pass_overdraw[0].quad_draws == 0
+    assert r.pass_overdraw[0].estimated_fillrate_multiplier == 1.0
+    assert r.pass_overdraw[0].fillrate_pressure == "Moderate"
+    assert r.overdraw_factor == 1.0
+    assert r.risk_level == "Low Screen Coverage"
+}
+
+test "overdraw realistic" {
+    let capture = gprof.model.ParsedCapture {}
+    let canvas = gprof.model.CanvasInfo {
+        width: .Some(1280),
+        height: .Some(720),
+    }
+    capture.canvas = .Some(canvas)
+    capture.passes.push(gprof.model.RenderPassItem {
+        pass_index: 0,
+        fbo_name: "Scene",
+        draw_count: 4,
+        viewport_width: .Some(1280),
+        viewport_height: .Some(720),
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 0,
+        mode: 4,
+        triangles: 2,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 1,
+        mode: 4,
+        triangles: 2,
+        blend_enabled: true,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 2,
+        mode: 1,
+        triangles: 20,
+        drawing_buffer: (0, 0),
+    })
+    capture.draws.push(gprof.model.DrawCallItem {
+        index: 3,
+        mode: 1,
+        triangles: 50,
+        blend_enabled: true,
+        drawing_buffer: (0, 0),
+    })
+    let r = analyze_overdraw(capture)
+    assert r.pass_overdraw.len() == 1
+    let p = r.pass_overdraw[0]
+    assert p.quad_draws == 2
+    assert p.opaque_draws == 2
+    assert p.blended_draws == 2
+    assert p.blended_triangles == 52
+    assert p.quad_multiplier == 2.0
+    assert p.geometry_multiplier > 0.29 && p.geometry_multiplier < 0.31
+    assert p.estimated_fillrate_multiplier > 2.29 && p.estimated_fillrate_multiplier < 2.31
+    assert p.fillrate_pressure == "Moderate-High"
+    assert r.fullscreen_quad_passes == 1
+    assert r.blended_draw_calls == 2
+    assert r.blended_triangles == 52
+    assert r.early_z_broken_draws == 1
+    assert r.overdraw_factor > 2.29 && r.overdraw_factor < 2.31
+    assert r.risk_level == "Moderate Screen Coverage"
+    assert r.recommendations.len() == 1
+    assert r.recommendations[0].contains("1 opaque draw calls were submitted after alpha-blended draws")
+}
+
+test "overdraw high coverage" {
+    let capture = gprof.model.ParsedCapture {}
+    let canvas = gprof.model.CanvasInfo {
+        width: .Some(640),
+        height: .Some(360),
+    }
+    capture.canvas = .Some(canvas)
+    for i in 0..4 {
+        capture.passes.push(gprof.model.RenderPassItem {
+            pass_index: i,
+            fbo_name: "Post",
+            draw_count: 1,
+            drawing_buffer: (0, 0),
+        })
+        capture.draws.push(gprof.model.DrawCallItem {
+            index: i,
+            mode: 4,
+            triangles: 2,
+            drawing_buffer: (0, 0),
+        })
+    }
+    let r = analyze_overdraw(capture)
+    assert r.total_screen_pixels == 230_400
+    assert r.pass_overdraw.len() == 4
+    assert r.fullscreen_quad_passes == 4
+    assert r.pass_overdraw[0].quad_draws == 1
+    assert r.pass_overdraw[0].quad_multiplier == 1.0
+    assert r.pass_overdraw[0].geometry_multiplier == 0.0
+    assert r.pass_overdraw[0].estimated_fillrate_multiplier == 1.0
+    assert r.pass_overdraw[0].fillrate_pressure == "Moderate"
+    assert r.overdraw_factor == 4.0
+    assert r.postprocess_quad_coverage == 4.0
+    assert r.geometry_coverage == 0.0
+    assert r.risk_level == "Moderate-High Screen Coverage"
+    assert r.recommendations.len() == 2
+    assert r.recommendations[0].contains("estimated 4.0x screen-space coverage multiplier (approx. 4.0x from post-process quads, 0.0x from scene geometry & alpha blending; 921600 shaded pixel equivalents vs 230400 native)")
+    assert r.recommendations[1].contains("4 full-screen post-processing passes detected (4.0x coverage)")
+}
+
+test "overdraw blended warning" {
+    let capture = gprof.model.ParsedCapture {}
+    let canvas = gprof.model.CanvasInfo {
+        width: .Some(1000),
+        height: .Some(1000),
+    }
+    capture.canvas = .Some(canvas)
+    capture.passes.push(gprof.model.RenderPassItem {
+        pass_index: 0,
+        fbo_name: "Scene",
+        draw_count: 26,
+        drawing_buffer: (0, 0),
+    })
+    for i in 0..26 {
+        capture.draws.push(gprof.model.DrawCallItem {
+            index: i,
+            mode: 1,
+            triangles: 10,
+            blend_enabled: true,
+            drawing_buffer: (0, 0),
+        })
+    }
+    let r = analyze_overdraw(capture)
+    assert r.blended_draw_calls == 26
+    assert r.blended_triangles == 260
+    assert r.pass_overdraw[0].blended_draws == 26
+    assert r.pass_overdraw[0].geometry_multiplier > 3.89 && r.pass_overdraw[0].geometry_multiplier < 3.91
+    assert r.recommendations.len() == 2
+    assert r.recommendations[0].contains("estimated 3.9x screen-space coverage multiplier")
+    assert r.recommendations[1].contains("26 blended draws rendered 260 alpha triangles")
+}
+
+test "json: overdraw tuple resolutions and field order" {
+    let a = OverdrawAnalysisResult { backbuffer_resolution: (1920, 1080) }
+    assert std.json.encode(a) == "{\"total_screen_pixels\":0,\"backbuffer_resolution\":[1920,1080],\"total_shaded_pixels_estimate\":0,\"overdraw_factor\":0.0,\"estimated_screenspace_coverage\":0.0,\"postprocess_quad_coverage\":0.0,\"geometry_coverage\":0.0,\"fullscreen_quad_passes\":0,\"blended_draw_calls\":0,\"blended_triangles\":0,\"early_z_broken_draws\":0,\"pass_overdraw\":[],\"risk_level\":\"\",\"methodology_disclaimer\":\"\",\"recommendations\":[]}"
+    let p = PassOverdrawItem { pass_index: 2, fbo_name: "main", resolution: (800, 600), fillrate_pressure: "High" }
+    assert std.json.encode(p) == "{\"pass_index\":2,\"fbo_name\":\"main\",\"resolution\":[800,600],\"draw_count\":0,\"quad_draws\":0,\"opaque_draws\":0,\"blended_draws\":0,\"blended_triangles\":0,\"quad_multiplier\":0.0,\"geometry_multiplier\":0.0,\"estimated_fillrate_multiplier\":0.0,\"estimated_shaded_pixels\":0,\"fillrate_pressure\":\"High\"}"
+}

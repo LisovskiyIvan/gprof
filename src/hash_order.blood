@@ -1,0 +1,388 @@
+namespace gprof.hash_order
+
+// Exact port of rustc-hash 2.1.3 `FxHasher` (64-bit) and the hashbrown 0.17.1
+// SwissTable layout used by `std::collections::HashMap` / `HashSet`.
+//
+// Hash keys must be fed in the same order as Rust's `Hash` impl for the key type.
+// For the key kinds used by the project:
+//   u32 / usize / u64      -> Fx.write_u32 / write_usize / write_u64
+//   i32                    -> Fx.write_i32
+//   str / String           -> Fx.write_str (bytes + 0xff terminator)
+//   Option<T>              -> write_usize(0) for None; write_usize(1) then T for Some
+//   (A, B, ...)            -> hash each element in order, with no prefix
+//   [T; N]                 -> Fx.write_usize(N) then hash_slice; primitive slices write raw bytes
+//   enum (#[derive(Hash)]) -> discriminant (isize value) first, then fields in order
+//
+// `order_hashes` assumes distinct keys inserted without removals and entries of
+// at least 4 bytes (true for every map/set used in this project: HashMap<u32,_>,
+// HashMap<String,_>, HashSet<u32>, HashSet<String>, tuple and enum-keyed maps).
+
+priv fn fx_add(h: u64, v: u64) -> u64 {
+    std.u64.wrapping_mul(std.u64.wrapping_add(h, v), 0xf1357aea2e62a9c5)
+}
+
+pub struct Fx { pub hash: u64 = 0 }
+
+pub fn Fx.new() -> Fx { Fx {} }
+
+pub fn Fx.write_u32(mut h: Fx, v: u32) -> Fx {
+    h.hash = fx_add(h.hash, v.to_u64())
+    h
+}
+
+pub fn Fx.write_u64(mut h: Fx, v: u64) -> Fx {
+    h.hash = fx_add(h.hash, v)
+    h
+}
+
+pub fn Fx.write_i32(mut h: Fx, v: i32) -> Fx {
+    // Hasher::write_i32 default delegates to write_u32(i as u32).
+    h.hash = fx_add(h.hash, v.to_u32().to_u64())
+    h
+}
+
+pub fn Fx.write_usize(mut h: Fx, v: u64) -> Fx {
+    h.hash = fx_add(h.hash, v)
+    h
+}
+
+pub fn Fx.write_str(mut h: Fx, s: str) -> Fx {
+    // Rust 1.100 `Hash for str` calls `Hasher::write_str`, whose default is
+    // `write(bytes); write_u8(0xff)`. `FxHasher::write(bytes)` compresses the
+    // bytes with `hash_bytes` and feeds the u64 result once (64-bit platform).
+    h.hash = fx_add(h.hash, hash_bytes(s))
+    h.hash = fx_add(h.hash, 0xff)
+    h
+}
+
+pub fn Fx.finish(h: Fx) -> u64 {
+    std.u64.rotate_left(h.hash, 26)
+}
+
+priv fn multiply_mix(x: u64, y: u64) -> u64 {
+    let w = std.u64.mul_wide(x, y)
+    w.lo ^ w.hi
+}
+
+priv fn read_u32_le(s: str, at: u64) -> u64 {
+    s.byte(at).to_u64()
+        | (s.byte(at + 1).to_u64() << 8)
+        | (s.byte(at + 2).to_u64() << 16)
+        | (s.byte(at + 3).to_u64() << 24)
+}
+
+priv fn read_u64_le(s: str, at: u64) -> u64 {
+    read_u32_le(s, at) | (read_u32_le(s, at + 4) << 32)
+}
+
+priv fn hash_bytes(s: str) -> u64 {
+    let len = s.len()
+    let s0: u64 = 0x243f6a8885a308d3
+    let s1: u64 = 0x13198a2e03707344
+
+    if len <= 16 {
+        if len >= 8 {
+            s0 ^= read_u64_le(s, 0)
+            s1 ^= read_u64_le(s, len - 8)
+        } else if len >= 4 {
+            s0 ^= read_u32_le(s, 0)
+            s1 ^= read_u32_le(s, len - 4)
+        } else if len > 0 {
+            let lo = s.byte(0).to_u64()
+            let mid = s.byte(len / 2).to_u64()
+            let hi = s.byte(len - 1).to_u64()
+            s0 ^= lo
+            s1 ^= (hi << 8) | mid
+        }
+    } else {
+        let i: u64 = 0
+        let bulk_len = len - 1
+        while i + 16 <= bulk_len {
+            let x = read_u64_le(s, i)
+            let y = read_u64_le(s, i + 8)
+            let t = multiply_mix(s0 ^ x, 0xa4093822299f31d0 ^ y)
+            s0 = s1
+            s1 = t
+            i += 16
+        }
+        s0 ^= read_u64_le(s, len - 16)
+        s1 ^= read_u64_le(s, len - 8)
+    }
+
+    multiply_mix(s0, s1) ^ len
+}
+
+priv fn capacity_to_buckets(cap: u64) -> u64 {
+    if cap < 15 {
+        let c = if cap < 3 { 3 } else { cap }
+        if c < 4 { return 4 }
+        if c < 8 { return 8 }
+        return 16
+    }
+    let adjusted = cap * 8 / 7
+    let buckets: u64 = 1
+    while buckets < adjusted {
+        buckets = buckets << 1
+    }
+    buckets
+}
+
+priv fn bucket_mask_to_capacity(mask: u64) -> u64 {
+    if mask < 8 {
+        mask
+    } else {
+        ((mask + 1) / 8) * 7
+    }
+}
+
+priv struct Table {
+    n: u64 = 0
+    mask: u64 = 0
+    ctrl: Vec<u8> = []
+    hashes: Vec<u64> = []
+    vals: Vec<u64> = []
+    growth_left: u64 = 0
+    items: u64 = 0
+}
+
+priv fn Table.new() -> Table { Table {} }
+
+priv fn full_tag(h: u64) -> u8 {
+    ((h >> 57) & 0x7f).to_u8()
+}
+
+priv fn table_set_ctrl(mut t: Table, index: u64, tag: u8) {
+    t.ctrl[index] = tag
+    let idx2 = (std.u64.wrapping_sub(index, 16) & t.mask) + 16
+    t.ctrl[idx2] = tag
+}
+
+priv fn first_special_offset(t: Table, base: u64) -> Option<u64> {
+    let i: u64 = 0
+    while i < 16 {
+        if (t.ctrl[base + i] & 0x80) != 0 {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn table_find_insert_index(t: Table, h: u64) -> u64 {
+    let pos = h & t.mask
+    let stride: u64 = 0
+    loop {
+        if first_special_offset(t, pos) is .Some(bit) {
+            let idx = (pos + bit) & t.mask
+            if (t.ctrl[idx] & 0x80) == 0 {
+                // fix_insert_index: small table, rescan the aligned first group.
+                if first_special_offset(t, 0) is .Some(fixed) {
+                    return fixed
+                }
+            }
+            return idx
+        }
+        stride += 16
+        pos = (pos + stride) & t.mask
+    }
+}
+
+priv fn table_resize(mut t: Table, capacity: u64) {
+    let nb = capacity_to_buckets(capacity)
+    let old_n = t.n
+    let old_ctrl = t.ctrl.clone()
+    let old_hashes = t.hashes.clone()
+    let old_vals = t.vals.clone()
+
+    t.n = nb
+    t.mask = nb - 1
+    t.ctrl = []
+    t.hashes = []
+    t.vals = []
+    let i: u64 = 0
+    let total = nb + 16
+    while i < total {
+        t.ctrl.push(0xff)
+        i += 1
+    }
+    let j: u64 = 0
+    while j < nb {
+        t.hashes.push(0)
+        t.vals.push(0)
+        j += 1
+    }
+    t.items = 0
+    t.growth_left = bucket_mask_to_capacity(t.mask)
+
+    let k: u64 = 0
+    while k < old_n {
+        if (old_ctrl[k] & 0x80) == 0 {
+            let h = old_hashes[k]
+            let v = old_vals[k]
+            let idx = table_find_insert_index(t, h)
+            table_set_ctrl(mut t, idx, full_tag(h))
+            t.hashes[idx] = h
+            t.vals[idx] = v
+            t.items += 1
+        }
+        k += 1
+    }
+    t.growth_left -= t.items
+}
+
+/// `HashMap::insert` / `HashSet::insert` call `reserve(1)` before looking the key up,
+/// so an attempt on an already present key still grows a full table.
+priv fn table_reserve(mut t: Table) {
+    if t.growth_left == 0 {
+        let full_capacity = bucket_mask_to_capacity(t.mask)
+        let new_items = t.items + 1
+        let first = if new_items > full_capacity + 1 { new_items } else { full_capacity + 1 }
+        table_resize(mut t, first)
+    }
+}
+
+priv fn table_insert(mut t: Table, h: u64, v: u64) {
+    table_reserve(mut t)
+    let idx = table_find_insert_index(t, h)
+    table_set_ctrl(mut t, idx, full_tag(h))
+    t.hashes[idx] = h
+    t.vals[idx] = v
+    t.items += 1
+    t.growth_left -= 1
+}
+
+/// Iteration order of a hashbrown table built by inserting `hashes` in order.
+/// Returns indices into `hashes` in ascending bucket order.
+pub fn order_hashes(hashes: Vec<u64>) -> Vec<u64> {
+    let no_gaps: Vec<u64> = []
+    order_hashes_attempts(hashes, no_gaps)
+}
+
+/// Same as `order_hashes`, but replays the full `insert` attempt stream: `gaps[i]` is the
+/// number of attempts on already present keys before the i-th new key (and `gaps[len]`
+/// the attempts after the last one). Such attempts still call `reserve(1)`, so they can
+/// grow the table and change the iteration order.
+pub fn order_hashes_attempts(hashes: Vec<u64>, gaps: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if hashes.len() == 0 {
+        return out
+    }
+    let t = Table.new()
+    let i: u64 = 0
+    while i < hashes.len() {
+        let g: u64 = if i < gaps.len() { gaps[i] } else { 0 }
+        let k: u64 = 0
+        while k < g {
+            table_reserve(mut t)
+            k += 1
+        }
+        table_insert(mut t, hashes[i], i)
+        i += 1
+    }
+    let tail: u64 = if gaps.len() > hashes.len() { gaps[hashes.len()] } else { 0 }
+    let k2: u64 = 0
+    while k2 < tail {
+        table_reserve(mut t)
+        k2 += 1
+    }
+    let b: u64 = 0
+    while b < t.n {
+        if (t.ctrl[b] & 0x80) == 0 {
+            out.push(t.vals[b])
+        }
+        b += 1
+    }
+    out
+}
+
+pub fn order_u32(keys: Vec<u32>) -> Vec<u64> {
+    let no_gaps: Vec<u64> = []
+    order_u32_attempts(keys, no_gaps)
+}
+
+pub fn order_u32_attempts(keys: Vec<u32>, gaps: Vec<u64>) -> Vec<u64> {
+    let hashes: Vec<u64> = []
+    for k in keys {
+        let f = Fx.new()
+        let g = Fx.write_u32(mut f, k)
+        hashes.push(Fx.finish(g))
+    }
+    order_hashes_attempts(hashes, gaps)
+}
+
+pub fn order_str(keys: Vec<str>) -> Vec<u64> {
+    let no_gaps: Vec<u64> = []
+    order_str_attempts(keys, no_gaps)
+}
+
+pub fn order_str_attempts(keys: Vec<str>, gaps: Vec<u64>) -> Vec<u64> {
+    let hashes: Vec<u64> = []
+    for k in keys {
+        let f = Fx.new()
+        let g = Fx.write_str(mut f, k)
+        hashes.push(Fx.finish(g))
+    }
+    order_hashes_attempts(hashes, gaps)
+}
+
+test "fx hashes match rustc-hash 2.1.3" {
+    let f = Fx.new()
+    let g = Fx.write_u32(mut f, 1)
+    assert Fx.finish(g) == 12157901119326311915
+
+    let fa = Fx.new()
+    let ga = Fx.write_str(mut fa, "a")
+    assert Fx.finish(ga) == 6073466998405137972
+
+    let fl = Fx.new()
+    let gl = Fx.write_str(mut fl, "Main Scene (Color + Depth)")
+    assert Fx.finish(gl) == 5177105139717865043
+
+    let fi = Fx.new()
+    let gi = Fx.write_i32(mut fi, -1)
+    assert Fx.finish(gi) == 7729994835221066939
+
+    let fe = Fx.new()
+    let ge = Fx.write_str(mut fe, "")
+    assert Fx.finish(ge) == 13933120620573868840
+}
+
+test "order_u32 matches rust oracle samples" {
+    let keys: Vec<u32> = [1u32, 42, 2, 3, 17].to_vec()
+    let o1 = order_u32(keys)
+    // oracle result for insertion order [1,42,2,3,17]
+    assert o1 == [1u64, 3, 0, 4, 2].to_vec()
+}
+
+
+test "order_str matches rust oracle sample" {
+    let keys: Vec<str> = ["VATFBO", "ParticleFBO", "GlowFBO", "BlurFBO_A", "BlurFBO_B", "Default Backbuffer"].to_vec()
+    let o = order_str(keys)
+    assert o == [4u64, 0, 5, 1, 2, 3].to_vec()
+}
+
+test "duplicate insert attempts grow the table like rust" {
+    // rustc_hash::FxHashSet<String> oracle: three distinct names keep capacity 3 (4 buckets),
+    // one extra attempt on a present key grows it to capacity 7 (8 buckets).
+    let names: Vec<str> = ["normalSampler", "albedoSampler", "diffuseSampler"].to_vec()
+    let none: Vec<u64> = [0u64, 0, 0, 0].to_vec()
+    assert order_str_attempts(names.clone(), none) == [2u64, 0, 1].to_vec()
+
+    let one_dup: Vec<u64> = [0u64, 0, 0, 1].to_vec()
+    assert order_str_attempts(names.clone(), one_dup) == [2u64, 1, 0].to_vec()
+
+    let two_dups: Vec<u64> = [0u64, 0, 0, 2].to_vec()
+    assert order_str_attempts(names.clone(), two_dups) == [2u64, 1, 0].to_vec()
+
+    let abcd: Vec<str> = ["a", "b", "c", "d"].to_vec()
+    let no_gaps: Vec<u64> = [0u64, 0, 0, 0, 0].to_vec()
+    assert order_str_attempts(abcd.clone(), no_gaps) == [3u64, 0, 1, 2].to_vec()
+    let tail_dup: Vec<u64> = [0u64, 0, 0, 0, 1].to_vec()
+    assert order_str_attempts(abcd.clone(), tail_dup) == [3u64, 0, 1, 2].to_vec()
+
+    let xs: Vec<str> = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"].to_vec()
+    let xs_none: Vec<u64> = [0u64, 0, 0, 0, 0, 0, 0, 0].to_vec()
+    assert order_str_attempts(xs.clone(), xs_none) == [0u64, 1, 5, 3, 6, 2, 4].to_vec()
+    let xs_dup: Vec<u64> = [0u64, 0, 0, 0, 0, 0, 0, 1].to_vec()
+    assert order_str_attempts(xs.clone(), xs_dup) == [5u64, 0, 1, 6, 3, 2, 4].to_vec()
+}

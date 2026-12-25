@@ -1,0 +1,16 @@
+# Render Targets (FBO) VRAM Audit
+
+- Total Active FBOs: **6**
+- Total Offscreen FBO VRAM: **79.1 MB**
+- Canvas DrawingBuffer Resolution: **1920x1080**
+
+## FBO Allocation Breakdown
+
+| FBO Name | Resolution | Dimension Source | Estimated VRAM | Passes | Draws | Tris | Oversized |
+|---|---|---|---|---|---|---|---|
+| `ParticleFBO` | 1920x1080 | gl.viewport | **15.8 MB** | 104 | 210 | 4,431,296 | No |
+| `VATFBO` | 1920x1080 | gl.viewport | **15.8 MB** | 104 | 147 | 294 | No |
+| `Default Backbuffer` | 1920x1080 | canvas.drawingBuffer | **15.8 MB** | 309 | 6302 | 116,802,132 | No |
+| `GlowFBO` | 1920x1080 | gl.viewport | **15.8 MB** | 104 | 628 | 13,265,000 | ⚠️ Candidate |
+| `BlurFBO_A` | 1920x1080 | gl.viewport | **15.8 MB** | 104 | 247 | 494 | ⚠️ Candidate |
+| `BlurFBO_B` | 1920x1080 | gl.viewport | **15.8 MB** | 104 | 207 | 414 | ⚠️ Candidate |

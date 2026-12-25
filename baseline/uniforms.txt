@@ -1,0 +1,30 @@
+# Uniforms Overhead & Redundancy Audit
+
+- Total gl.uniform* API Calls: **41,018** (Average per draw: **5.30**)
+- Active Uniform Declarations per Draw: **7.1** (Max: **8**)
+- Redundant API Calls: **28,406** (**69.3%** redundant)
+- CPU-to-Driver Payload: **886.4 KB** (Redundant: **393.5 KB**)
+- Matrix Uniform Calls: **9813** (Redundant: **3491**)
+
+## Uniform Commands Breakdown
+
+| Uniform Command | Total Calls | Redundant Calls | Redundant % | Redundant Payload |
+|---|---|---|---|---|
+| `uniform1i` | 15,723 | **15,685** | **99.8%** | 61.3 KB |
+| `uniform3fv` | 7,741 | **7,728** | **99.8%** | 90.6 KB |
+| `uniformMatrix4fv` | 9,813 | **3,491** | **35.6%** | 218.2 KB |
+| `uniform4f` | 7,741 | **1,502** | **19.4%** | 23.5 KB |
+
+## Top Redundant Uniform Callsites
+
+| Callsite / Function | Total Calls | Redundant Calls | Redundant % |
+|---|---|---|---|
+| `Mesh._draw (babylon.js:1)` | 23960 | **15769** | **65.8%** |
+| `Scene._renderForCamera (babylon.js:11)` | 11761 | **8715** | **74.1%** |
+| `ThinGlowLayer._render (babylon.js:2)` | 1580 | **1141** | **72.2%** |
+| `ProceduralTexture.render (babylon.js:10)` | 754 | **749** | **99.3%** |
+| `Layer._render (babylon.js:50)` | 635 | **629** | **99.1%** |
+| `ParticleSystem.render (babylon.js:31)` | 509 | **504** | **99.0%** |
+| `Engine.setMatrices (babylon.js:3)` | 1415 | **498** | **35.2%** |
+| `ParticleSystem._update (babylon.js:30)` | 404 | **401** | **99.3%** |
+

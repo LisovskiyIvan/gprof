@@ -1,0 +1,77 @@
+namespace gprof.analysis.passes
+
+// Port of `crates/gprof-core/src/analysis/passes.rs`.
+// Field and function names are kept 1:1 with the Rust module.
+
+@derive(std.Json)
+pub struct PassesAnalysisResult {
+    pub total_passes: u64 = 0
+    pub passes: Vec<gprof.model.RenderPassItem> = []
+}
+
+pub fn PassesAnalysisResult.new() -> PassesAnalysisResult { PassesAnalysisResult {} }
+
+pub fn analyze_passes(passes: [gprof.model.RenderPassItem]) -> PassesAnalysisResult {
+    PassesAnalysisResult {
+        total_passes: passes.len(),
+        passes: std.slice.to_vec(passes),
+    }
+}
+
+priv fn test_pass(index: u64, fbo: str) -> gprof.model.RenderPassItem {
+    let p = gprof.model.RenderPassItem.new()
+    p.pass_index = index
+    p.fbo_name = fbo.clone()
+    p
+}
+
+test "passes: empty input" {
+    let ps: Vec<gprof.model.RenderPassItem> = []
+    let r = analyze_passes(ps)
+    assert r.total_passes == 0
+    assert r.passes.len() == 0
+}
+
+test "passes: one item preserves fields" {
+    let p = test_pass(2, "GlowFBO")
+    p.draw_count = 4
+    p.triangles = 400
+    p.shaders = ["glow_frag"]
+    let ps: Vec<gprof.model.RenderPassItem> = [p]
+    let r = analyze_passes(ps)
+    assert r.total_passes == 1
+    assert r.passes.len() == 1
+    assert r.passes[0].pass_index == 2
+    assert r.passes[0].fbo_name == "GlowFBO"
+    assert r.passes[0].draw_count == 4
+    assert r.passes[0].triangles == 400
+    assert r.passes[0].shaders.len() == 1
+    assert r.passes[0].shaders[0] == "glow_frag"
+}
+
+test "passes: realistic list copies all passes" {
+    let ps: Vec<gprof.model.RenderPassItem> = []
+    let p0 = test_pass(0, "Default")
+    p0.pass_type = "Main"
+    p0.drawing_buffer = (1280, 720)
+    let p1 = test_pass(1, "BlurFBO")
+    p1.pass_type = "Blur"
+    p1.viewport_width = .Some(640)
+    p1.viewport_height = .Some(360)
+    p1.vram_bytes = 921_600
+    ps.push(p0)
+    ps.push(p1)
+
+    let r = analyze_passes(ps)
+    assert r.total_passes == 2
+    assert r.passes.len() == 2
+    assert r.passes[0].fbo_name == "Default"
+    assert r.passes[1].fbo_name == "BlurFBO"
+    assert r.passes[1].pass_type == "Blur"
+    let w = match r.passes[1].viewport_width {
+        .Some(v) => v
+        .None => 0u32
+    }
+    assert w == 640u32
+    assert r.passes[1].vram_bytes == 921_600
+}

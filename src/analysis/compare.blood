@@ -1,0 +1,137 @@
+namespace gprof.analysis.compare
+
+// A/B comparison of two captures. Port of `analysis/compare.rs`.
+
+@derive(std.Json)
+pub struct MetricDelta {
+    pub name: str = ""
+    pub before: f64 = 0.0
+    pub after: f64 = 0.0
+    pub delta: f64 = 0.0
+    pub pct_change: f64 = 0.0
+    pub unit: str = ""
+}
+
+pub fn MetricDelta.new() -> MetricDelta { MetricDelta {} }
+
+@derive(std.Json)
+pub struct CompareResult {
+    pub metrics: Vec<MetricDelta> = []
+    pub textures_added: u64 = 0
+    pub textures_removed: u64 = 0
+    pub vram_delta_bytes: i64 = 0
+    pub glow_triangles_saved: u64 = 0
+}
+
+pub fn CompareResult.new() -> CompareResult { CompareResult {} }
+
+priv fn add_metric(mut list: Vec<MetricDelta>, name: str, b: u64, a: u64, unit: str) {
+    let b_f = b.to_f64()
+    let a_f = a.to_f64()
+    let delta = a_f - b_f
+    let pct = if b_f > 0.0 { (delta / b_f) * 100.0 } else { 0.0 }
+    list.push(MetricDelta { name: name.clone(), before: b_f, after: a_f, delta: delta, pct_change: pct, unit: unit.clone() })
+}
+
+priv fn sat_sub(a: u64, b: u64) -> u64 {
+    if a > b { a - b } else { 0 }
+}
+
+pub fn compare_captures(before: gprof.model.ParsedCapture, after: gprof.model.ParsedCapture) -> CompareResult {
+    let metrics: Vec<MetricDelta> = []
+    add_metric(mut metrics, "Draw Calls", before.summary.draw_calls, after.summary.draw_calls, "calls")
+    add_metric(mut metrics, "Triangles", before.summary.triangles, after.summary.triangles, "tris")
+    add_metric(mut metrics, "Points / Particles", before.summary.points, after.summary.points, "points")
+    add_metric(mut metrics, "Texture Memory", before.summary.total_texture_bytes / (1024 * 1024), after.summary.total_texture_bytes / (1024 * 1024), "MB")
+    add_metric(mut metrics, "Glow Total Draws", before.summary.glow_total_draws, after.summary.glow_total_draws, "draws")
+    add_metric(mut metrics, "Glow Black Occluder Draws", before.summary.glow_black_draws, after.summary.glow_black_draws, "draws")
+    add_metric(mut metrics, "Glow Occluder Triangles", before.summary.glow_black_triangles, after.summary.glow_black_triangles, "tris")
+    add_metric(mut metrics, "Programs Used", before.summary.unique_programs, after.summary.unique_programs, "programs")
+    add_metric(mut metrics, "Program Switches (useProgram)", before.summary.use_program_calls, after.summary.use_program_calls, "switches")
+    add_metric(mut metrics, "Redundant State Calls", before.state_changes.total_redundant_calls, after.state_changes.total_redundant_calls, "calls")
+    add_metric(mut metrics, "32-Bit Index Mesh Draws", before.summary.index_32bit_draws, after.summary.index_32bit_draws, "draws")
+    add_metric(mut metrics, "Dynamic Texture Uploads (texImage2D)", before.summary.dynamic_uploads_count, after.summary.dynamic_uploads_count, "uploads")
+    add_metric(mut metrics, "Dynamic Buffer Uploads (bufferSubData)", before.summary.buffer_subdata_calls, after.summary.buffer_subdata_calls, "uploads")
+    add_metric(mut metrics, "Duplicate Buffer Uploads", before.summary.duplicate_buffer_uploads, after.summary.duplicate_buffer_uploads, "uploads")
+
+    let vram_delta = after.summary.total_texture_bytes.to_i64() - before.summary.total_texture_bytes.to_i64()
+    let glow_saved = sat_sub(before.summary.glow_black_triangles, after.summary.glow_black_triangles)
+
+    CompareResult {
+        metrics: metrics,
+        textures_added: sat_sub(after.textures.len(), before.textures.len()),
+        textures_removed: sat_sub(before.textures.len(), after.textures.len()),
+        vram_delta_bytes: vram_delta,
+        glow_triangles_saved: glow_saved,
+    }
+}
+
+priv fn sign_of(delta: f64) -> str {
+    if delta > 0.0 { "+" } else { "" }
+}
+
+pub fn format_compare_markdown(before: gprof.model.ParsedCapture, after: gprof.model.ParsedCapture, res: CompareResult) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# gprof — Capture Comparison (Before vs After)\n\n")
+
+    out.push_str("## Executive Comparison Summary\n\n")
+    out.push_str("| Metric | Before | After | Delta | Delta % |\n")
+    out.push_str("|---|---|---|---|---|\n")
+
+    for m in res.metrics {
+        let sign = sign_of(m.delta)
+        let b_str = ""
+        let a_str = ""
+        let d_str = ""
+        if m.unit == "MB" {
+            b_str = "${std.text.fmt_f64_fixed_ties_even(m.before, 1)} MB"
+            a_str = "${std.text.fmt_f64_fixed_ties_even(m.after, 1)} MB"
+            d_str = "$sign${std.text.fmt_f64_fixed_ties_even(m.delta, 1)} MB"
+        } else {
+            b_str = gprof.report.format_num(m.before.to_u64())
+            a_str = gprof.report.format_num(m.after.to_u64())
+            d_str = "$sign${gprof.report.format_num(m.delta.abs().to_u64())}"
+        }
+        let pct_str = "$sign${std.text.fmt_f64_fixed_ties_even(m.pct_change, 1)}%"
+        out.push_str("| **${m.name}** | $b_str | $a_str | **$d_str** | **$pct_str** |\n")
+    }
+    out.push_str("\n")
+
+    out.push_str("## Key Observations\n\n")
+    if res.glow_triangles_saved > 0 {
+        let pct = (res.glow_triangles_saved.to_f64() / before.summary.glow_total_triangles.to_f64()) * 100.0
+        out.push_str("- 🟢 **GlowLayer Occluders:** Saved **${gprof.report.format_num(res.glow_triangles_saved)}** triangles (${std.text.fmt_f64_fixed_ties_even(pct, 1)}%) of wasted occluder geometry.\n")
+    }
+    if res.vram_delta_bytes < 0 {
+        out.push_str("- 🟢 **Texture Memory:** Freed **${gprof.report.format_bytes(res.vram_delta_bytes.unsigned_abs())}** of VRAM.\n")
+    } else if res.vram_delta_bytes > 0 {
+        out.push_str("- 🔴 **Texture Memory:** Increased by **${gprof.report.format_bytes(res.vram_delta_bytes.to_u64())}** of VRAM.\n")
+    }
+    let dc_delta = after.summary.draw_calls.to_i64() - before.summary.draw_calls.to_i64()
+    if dc_delta < 0 {
+        out.push_str("- 🟢 **Draw Calls:** Reduced by **${dc_delta.unsigned_abs()}** draw calls.\n")
+    } else if dc_delta > 0 {
+        out.push_str("- 🔴 **Draw Calls:** Increased by **$dc_delta** draw calls.\n")
+    }
+    out.push_str("\n")
+
+    out.to_str() ?? ""
+}
+
+test "json: MetricDelta float formatting and field order" {
+    let m = MetricDelta {
+        name: "Draw Calls",
+        before: 7741.0,
+        after: 7744.0,
+        delta: 3.0,
+        pct_change: 0.03875468285751195,
+        unit: "calls",
+    }
+    assert std.json.encode(m) == "{\"name\":\"Draw Calls\",\"before\":7741.0,\"after\":7744.0,\"delta\":3.0,\"pct_change\":0.03875468285751195,\"unit\":\"calls\"}"
+}
+
+test "json: CompareResult empty metrics and pretty indentation" {
+    let c = CompareResult.new()
+    assert std.json.encode(c) == "{\"metrics\":[],\"textures_added\":0,\"textures_removed\":0,\"vram_delta_bytes\":0,\"glow_triangles_saved\":0}"
+    assert std.json.encode_pretty(c) == "{\n  \"metrics\": [],\n  \"textures_added\": 0,\n  \"textures_removed\": 0,\n  \"vram_delta_bytes\": 0,\n  \"glow_triangles_saved\": 0\n}"
+}

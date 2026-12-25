@@ -1,0 +1,102 @@
+namespace gprof.analysis.particles
+
+@derive(std.Json)
+pub struct ParticlesAnalysisResult {
+    pub systems_count: u64 = 0
+    pub total_particles: u64 = 0
+    pub total_quad_triangles: u64 = 0
+    pub systems: Vec<gprof.model.ParticleSystemItem> = []
+    pub warning: Option<str> = .None
+}
+
+pub fn ParticlesAnalysisResult.new() -> ParticlesAnalysisResult { ParticlesAnalysisResult {} }
+
+priv fn copy_system(p: gprof.model.ParticleSystemItem) -> gprof.model.ParticleSystemItem {
+    gprof.model.ParticleSystemItem {
+        update_draw_index: p.update_draw_index,
+        render_draw_index: p.render_draw_index,
+        particle_count: p.particle_count,
+        quads_rendered: p.quads_rendered,
+        is_transform_feedback: p.is_transform_feedback,
+    }
+}
+
+pub fn analyze_particles(particles: [gprof.model.ParticleSystemItem]) -> ParticlesAnalysisResult {
+    let systems_count = particles.len()
+    let total_particles: u64 = 0
+    let total_quad_triangles: u64 = 0
+    let systems: Vec<gprof.model.ParticleSystemItem> = []
+
+    for p in particles {
+        total_particles += p.particle_count
+        total_quad_triangles += p.quads_rendered
+        systems.push(copy_system(p))
+    }
+
+    let warning: Option<str> = .None
+    if total_particles > 50_000 {
+        warning = .Some("HEAVY PARTICLE LOAD: ${total_particles} active GPU particles across ${systems_count} systems (${total_quad_triangles} billboard triangles/frame). Large additive particle counts cause severe fill-rate drops and overdraw.")
+    }
+
+    ParticlesAnalysisResult {
+        systems_count,
+        total_particles,
+        total_quad_triangles,
+        systems,
+        warning,
+    }
+}
+
+test "particles: empty input" {
+    let particles: Vec<gprof.model.ParticleSystemItem> = []
+    let r = analyze_particles(particles)
+    assert r.systems_count == 0
+    assert r.total_particles == 0
+    assert r.total_quad_triangles == 0
+    assert r.systems.len() == 0
+    assert r.warning is .None
+}
+
+test "particles: one system" {
+    let particles: Vec<gprof.model.ParticleSystemItem> = [
+        gprof.model.ParticleSystemItem {
+            update_draw_index: 4,
+            render_draw_index: .Some(9),
+            particle_count: 100,
+            quads_rendered: 200,
+            is_transform_feedback: true,
+        },
+    ]
+    let r = analyze_particles(particles)
+    assert r.systems_count == 1
+    assert r.total_particles == 100
+    assert r.total_quad_triangles == 200
+    assert r.warning is .None
+    assert r.systems.len() == 1
+    assert r.systems[0].update_draw_index == 4
+    assert r.systems[0].render_draw_index == .Some(9)
+    assert r.systems[0].particle_count == 100
+    assert r.systems[0].quads_rendered == 200
+    assert r.systems[0].is_transform_feedback
+}
+
+test "particles: heavy load warning" {
+    let particles: Vec<gprof.model.ParticleSystemItem> = [
+        gprof.model.ParticleSystemItem {
+            update_draw_index: 1,
+            particle_count: 30_000,
+            quads_rendered: 60_000,
+        },
+        gprof.model.ParticleSystemItem {
+            update_draw_index: 2,
+            particle_count: 25_000,
+            quads_rendered: 50_000,
+        },
+    ]
+    let r = analyze_particles(particles)
+    assert r.systems_count == 2
+    assert r.total_particles == 55_000
+    assert r.total_quad_triangles == 110_000
+    assert r.systems.len() == 2
+    assert r.warning == .Some("HEAVY PARTICLE LOAD: 55000 active GPU particles across 2 systems (110000 billboard triangles/frame). Large additive particle counts cause severe fill-rate drops and overdraw.")
+}

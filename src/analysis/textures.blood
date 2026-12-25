@@ -1,0 +1,329 @@
+namespace gprof.analysis.textures
+
+// Port of `crates/gprof-core/src/analysis/textures.rs`.
+// Field and function names are kept 1:1 with the Rust module.
+
+@derive(std.Json)
+pub struct TextureBucket {
+    pub name: str = ""
+    pub count: u64 = 0
+    pub total_bytes: u64 = 0
+    pub sample_ids: Vec<u32> = []
+}
+
+pub fn TextureBucket.new() -> TextureBucket { TextureBucket {} }
+
+@derive(std.Json)
+pub struct TextureWarning {
+    pub texture_id: u32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub length: u64 = 0
+    pub kind: str = ""
+    pub message: str = ""
+}
+
+pub fn TextureWarning.new() -> TextureWarning { TextureWarning {} }
+
+@derive(std.Json)
+pub struct TextureAnalysisResult {
+    pub total_count: u64 = 0
+    pub total_bytes: u64 = 0
+    pub buckets: Vec<TextureBucket> = []
+    pub warnings: Vec<TextureWarning> = []
+    pub single_draw_large: Vec<u32> = []
+    pub emissive_large: Vec<u32> = []
+    pub color_bytes: u64 = 0
+    pub vat_bytes: u64 = 0
+    pub rt_bytes: u64 = 0
+    pub unknown_bytes: u64 = 0
+}
+
+pub fn TextureAnalysisResult.new() -> TextureAnalysisResult { TextureAnalysisResult {} }
+
+priv struct BucketAcc {
+    pub count: u64
+    pub total_bytes: u64
+    pub sample_ids: Vec<u32>
+}
+
+priv fn BucketAcc.add(mut b: BucketAcc, id: u32, length: u64) {
+    b.count += 1
+    b.total_bytes += length
+    if b.sample_ids.len() < 5 {
+        b.sample_ids.push(id)
+    }
+}
+
+priv fn make_bucket(name: str, b: BucketAcc) -> TextureBucket {
+    TextureBucket {
+        name: name.clone(),
+        count: b.count,
+        total_bytes: b.total_bytes,
+        sample_ids: b.sample_ids.clone(),
+    }
+}
+
+// Rust uses `{:.1}`; ties-to-even matches its formatting behaviour.
+priv fn mb_text(bytes: u64) -> str {
+    std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / (1024.0 * 1024.0), 1)
+}
+
+// Rust: `u.to_lowercase().contains("emissive")`; ASCII lowering matches for the
+// ASCII keyword targeted by the Rust check.
+priv fn any_emissive(names: [str]) -> bool {
+    for u in names {
+        if std.text.ascii_lower_str(u).contains("emissive") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn texture_warning(t: gprof.model.TextureItem, kind: str, message: str) -> TextureWarning {
+    TextureWarning {
+        texture_id: t.id,
+        width: t.width,
+        height: t.height,
+        length: t.length,
+        kind: kind.clone(),
+        message: message.clone(),
+    }
+}
+
+priv fn add_color_bucket(
+    t: gprof.model.TextureItem,
+    max_dim: u32,
+    mut b_4k: BucketAcc,
+    mut b_2k: BucketAcc,
+    mut b_1k: BucketAcc,
+    mut b_small: BucketAcc,
+) {
+    if max_dim >= 4096 {
+        b_4k.add(t.id, t.length)
+    } else if max_dim >= 2048 {
+        b_2k.add(t.id, t.length)
+    } else if max_dim >= 1024 {
+        b_1k.add(t.id, t.length)
+    } else {
+        b_small.add(t.id, t.length)
+    }
+}
+
+priv fn collect_vat_warning(t: gprof.model.TextureItem, mut warnings: Vec<TextureWarning>) {
+    // Do NOT generate downscale warnings for VAT textures:
+    // downscaling vector animation textures corrupts vertex offsets.
+    // Instead, check if switching to half-float (RGBA16F) is a candidate.
+    if t.length >= 10 * 1024 * 1024 && (t.internal_format_name.contains("32F") || t.type_name.contains("FLOAT")) {
+        let mb = mb_text(t.length)
+        let msg = "[Hypothesis / Candidate] High-precision 32-bit float VAT data texture (${t.width}x${t.height}, ${mb} MB). Test if 16-bit half-float (RGBA16F) provides sufficient vertex animation precision to cut VRAM in half."
+        warnings.push(texture_warning(t, "VAT_PRECISION", msg))
+    }
+}
+
+priv fn collect_color_warnings(
+    t: gprof.model.TextureItem,
+    max_dim: u32,
+    min_dim: u32,
+    mut warnings: Vec<TextureWarning>,
+    mut single_draw_large: Vec<u32>,
+    mut emissive_large: Vec<u32>,
+) {
+    // Warnings for ColorMaterial textures (excluding 1D LUTs / ramps)
+    if max_dim >= 8192 && min_dim >= 512 {
+        let comp_status_str = match t.compression_status {
+            .Compressed => "already compressed",
+            .Uncompressed => "uncompressed",
+            .Unknown => "unknown compression",
+        }
+        let mb = mb_text(t.length)
+        let msg = "[Calculated Estimate] Oversized 8K Color texture (${t.width}x${t.height}) takes ${mb} MB VRAM (${comp_status_str}). Consider downscaling to 2K/4K if visual difference is negligible."
+        warnings.push(texture_warning(t, "OVERSIZED_8K", msg))
+    }
+
+    if max_dim >= 2048 && t.compression_status == .Uncompressed {
+        if any_emissive(t.uniform_names) {
+            emissive_large.push(t.id)
+            let mb = mb_text(t.length)
+            let msg = "[Hypothesis / Candidate] 2K+ Emissive map (${t.width}x${t.height}, ${mb} MB). Emissive maps are mostly dark; downscaling or channel packing can save VRAM."
+            warnings.push(texture_warning(t, "LARGE_EMISSIVE", msg))
+        }
+
+        if t.draw_count <= 1 {
+            single_draw_large.push(t.id)
+            let mb = mb_text(t.length)
+            let msg = "[Observed Fact] 2K+ Color texture (${t.width}x${t.height}, ${mb} MB) bound in only ${t.draw_count} draw call. Verify if streaming or lower LOD is appropriate."
+            warnings.push(texture_warning(t, "SINGLE_DRAW_2K", msg))
+        }
+    }
+}
+
+pub fn analyze_textures(textures: [gprof.model.TextureItem]) -> TextureAnalysisResult {
+    let total_count = textures.len()
+    let total_bytes: u64 = 0
+    for t in textures {
+        total_bytes += t.length
+    }
+
+    let b_vat = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+    let b_4k_plus = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+    let b_2k = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+    let b_1k = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+    let b_small = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+    let b_rt = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+    let b_unknown = BucketAcc { count: 0, total_bytes: 0, sample_ids: [] }
+
+    let warnings: Vec<TextureWarning> = []
+    let single_draw_large: Vec<u32> = []
+    let emissive_large: Vec<u32> = []
+
+    let color_bytes: u64 = 0
+    let vat_bytes: u64 = 0
+    let rt_bytes: u64 = 0
+    let unknown_bytes: u64 = 0
+
+    for t in textures {
+        let max_dim = std.num.max(t.width, t.height)
+        let min_dim = std.num.min(t.width, t.height)
+
+        match t.category {
+            .GpuAnimationData => {
+                vat_bytes += t.length
+                b_vat.add(t.id, t.length)
+                collect_vat_warning(t, mut warnings)
+            }
+            .RenderTarget => {
+                rt_bytes += t.length
+                b_rt.add(t.id, t.length)
+            }
+            .Unknown => {
+                unknown_bytes += t.length
+                b_unknown.add(t.id, t.length)
+            }
+            .ColorMaterial => {
+                color_bytes += t.length
+                add_color_bucket(t, max_dim, mut b_4k_plus, mut b_2k, mut b_1k, mut b_small)
+                collect_color_warnings(t, max_dim, min_dim, mut warnings, mut single_draw_large, mut emissive_large)
+            }
+        }
+    }
+
+    let all_buckets: Vec<TextureBucket> = [
+        make_bucket("GPU Animation / VAT Data", b_vat),
+        make_bucket("Color / Material: 4K+ (>= 4096)", b_4k_plus),
+        make_bucket("Color / Material: 2K (2048..4095)", b_2k),
+        make_bucket("Color / Material: 1K (1024..2047)", b_1k),
+        make_bucket("Color / Material: Small (< 1024)", b_small),
+        make_bucket("Render Targets / Buffers", b_rt),
+        make_bucket("Unknown / Other Formats", b_unknown),
+    ]
+
+    let buckets: Vec<TextureBucket> = []
+    for b in move all_buckets {
+        if b.count > 0 {
+            buckets.push(move b)
+        }
+    }
+
+    TextureAnalysisResult {
+        total_count,
+        total_bytes,
+        buckets,
+        warnings,
+        single_draw_large,
+        emissive_large,
+        color_bytes,
+        vat_bytes,
+        rt_bytes,
+        unknown_bytes,
+    }
+}
+
+priv fn test_texture(id: u32, width: u32, height: u32, length: u64) -> gprof.model.TextureItem {
+    let t = gprof.model.TextureItem.new()
+    t.id = id
+    t.width = width
+    t.height = height
+    t.length = length
+    t
+}
+
+test "textures: empty input" {
+    let ts: Vec<gprof.model.TextureItem> = []
+    let r = analyze_textures(ts)
+    assert r.total_count == 0
+    assert r.total_bytes == 0
+    assert r.buckets.len() == 0
+    assert r.warnings.len() == 0
+    assert r.single_draw_large.len() == 0
+    assert r.emissive_large.len() == 0
+    assert r.color_bytes == 0
+    assert r.vat_bytes == 0
+    assert r.rt_bytes == 0
+    assert r.unknown_bytes == 0
+}
+
+test "textures: one color item lands in 1K bucket" {
+    let t = test_texture(7, 1024, 1024, 1_048_576)
+    t.category = .ColorMaterial
+    t.compression_status = .Compressed
+    let ts: Vec<gprof.model.TextureItem> = [t]
+    let r = analyze_textures(ts)
+    assert r.total_count == 1
+    assert r.total_bytes == 1_048_576
+    assert r.color_bytes == 1_048_576
+    assert r.buckets.len() == 1
+    assert r.buckets[0].name == "Color / Material: 1K (1024..2047)"
+    assert r.buckets[0].count == 1
+    assert r.buckets[0].total_bytes == 1_048_576
+    assert r.buckets[0].sample_ids.len() == 1 && r.buckets[0].sample_ids[0] == 7u32
+    assert r.warnings.len() == 0
+}
+
+test "textures: realistic warnings and buckets" {
+    let ts: Vec<gprof.model.TextureItem> = []
+
+    let vat = test_texture(1, 4096, 4096, 16_777_216)
+    vat.category = .GpuAnimationData
+    vat.internal_format_name = "RGBA32F"
+    vat.type_name = "FLOAT"
+    ts.push(vat)
+
+    let color8k = test_texture(2, 8192, 4096, 134_217_728)
+    color8k.category = .ColorMaterial
+    color8k.compression_status = .Uncompressed
+    color8k.uniform_names = ["uEmissiveMap"]
+    color8k.draw_count = 0
+    ts.push(color8k)
+
+    let rt = test_texture(3, 1024, 1024, 4_194_304)
+    rt.category = .RenderTarget
+    ts.push(rt)
+
+    let unknown = test_texture(4, 256, 256, 262_144)
+    unknown.category = .Unknown
+    ts.push(unknown)
+
+    let r = analyze_textures(ts)
+    assert r.total_count == 4
+    assert r.total_bytes == 16_777_216 + 134_217_728 + 4_194_304 + 262_144
+    assert r.vat_bytes == 16_777_216
+    assert r.color_bytes == 134_217_728
+    assert r.rt_bytes == 4_194_304
+    assert r.unknown_bytes == 262_144
+    assert r.buckets.len() == 4
+    assert r.buckets[0].name == "GPU Animation / VAT Data"
+    assert r.buckets[1].name == "Color / Material: 4K+ (>= 4096)"
+    assert r.buckets[2].name == "Render Targets / Buffers"
+    assert r.buckets[3].name == "Unknown / Other Formats"
+    assert r.emissive_large.len() == 1 && r.emissive_large[0] == 2u32
+    assert r.single_draw_large.len() == 1 && r.single_draw_large[0] == 2u32
+    assert r.warnings.len() == 4
+    assert r.warnings[0].kind == "VAT_PRECISION"
+    assert r.warnings[1].kind == "OVERSIZED_8K"
+    assert r.warnings[1].message.contains("8192x4096")
+    assert r.warnings[1].message.contains("128.0 MB")
+    assert r.warnings[2].kind == "LARGE_EMISSIVE"
+    assert r.warnings[3].kind == "SINGLE_DRAW_2K"
+    assert r.warnings[3].message.contains("bound in only 0 draw call")
+}

@@ -1,0 +1,237 @@
+namespace gprof.parser.root
+
+// Root-level (non-command) fields of a SpectorJS capture.
+// Every accessor mirrors `serde_json::Value::get(..).and_then(as_*)`: a missing field or a value
+// of the wrong JSON kind yields the Rust default; malformed JSON still fails `std.json.Bad`.
+
+pub struct InitState {
+    pub viewport: gprof.model.Rect = gprof.model.Rect.new()
+    pub viewport_set: bool = false
+    /// `VIEWPORT[2]` was a number; when false the drawing-buffer width is used.
+    pub viewport_w_set: bool = false
+    /// `VIEWPORT[3]` was a number; when false the drawing-buffer height is used.
+    pub viewport_h_set: bool = false
+    pub scissor: gprof.model.ScissorState = gprof.model.ScissorState.new()
+    pub depth_mask: bool = true
+    pub depth_test: bool = true
+    pub blend: bool = false
+    pub cull: bool = false
+}
+
+pub fn InitState.new() -> InitState { InitState {} }
+
+pub struct Root {
+    pub canvas: gprof.model.CanvasInfo = gprof.model.CanvasInfo.new()
+    pub context: gprof.model.ContextInfo = gprof.model.ContextInfo.new()
+    pub memory: gprof.model.MemorySummary = gprof.model.MemorySummary.new()
+    pub init: InitState = InitState.new()
+    pub raw_textures: Map<u32, gprof.parser.textures.RawTexData> = Map.new<u32, gprof.parser.textures.RawTexData>()
+    pub has_canvas: bool = false
+    pub has_context: bool = false
+}
+
+pub fn Root.new() -> Root { Root {} }
+
+fn u32_field_opt(c: std.json.Cursor, key: str) -> Option<u32> fails { std.json.Bad } {
+    if gprof.parser.textures.field_u64_opt(c, key)? is .Some(n) { .Some(n.to_u32()) } else { .None }
+}
+
+fn str_field_opt(c: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad } {
+    if gprof.parser.textures.obj_field(c, key)? is .Some(v) {
+        if v.kind()? is .Str { return .Some(v.as_str()?) }
+    }
+    .None
+}
+
+fn bool_field_opt(c: std.json.Cursor, key: str) -> Option<bool> fails { std.json.Bad } {
+    if gprof.parser.textures.obj_field(c, key)? is .Some(v) {
+        if v.kind()? is .Bool { return .Some(v.as_bool()?) }
+    }
+    .None
+}
+
+fn array_len(c: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let it = c
+    let n: u64 = 0
+    while it.next_elem()? is .Some(_e) { n += 1 }
+    n
+}
+
+fn i64_at(c: std.json.Cursor, i: u64) -> i64 {
+    try {
+        c.index(i)?.as_i64()?
+    } catch {
+        std.json.Bad { .. } => 0
+    }
+}
+
+fn u64_at_or(c: std.json.Cursor, i: u64, fallback: u64) -> u64 {
+    try {
+        c.index(i)?.as_u64()?
+    } catch {
+        std.json.Bad { .. } => fallback
+    }
+}
+
+fn u64_present(c: std.json.Cursor, i: u64) -> bool {
+    try {
+        let v = c.index(i)?
+        if v.kind()? is .Number {
+            let _n = v.as_u64()?
+            true
+        } else {
+            false
+        }
+    } catch {
+        std.json.Bad { .. } => false
+    }
+}
+
+fn rect_from(c: std.json.Cursor) -> gprof.model.Rect {
+    gprof.model.Rect {
+        x: i64_at(c, 0).to_i32(),
+        y: i64_at(c, 1).to_i32(),
+        width: u64_at_or(c, 2, 0).to_u32(),
+        height: u64_at_or(c, 3, 0).to_u32(),
+    }
+}
+
+fn parse_canvas(raw: [u8]) -> gprof.model.CanvasInfo fails { std.json.Bad } {
+    let c = std.json.Cursor.new(raw)
+    let info = gprof.model.CanvasInfo.new()
+    info.width = u32_field_opt(c, "width")?
+    info.height = u32_field_opt(c, "height")?
+    info.client_width = u32_field_opt(c, "clientWidth")?
+    info.client_height = u32_field_opt(c, "clientHeight")?
+    info.browser_agent = str_field_opt(c, "browserAgent")?
+    info
+}
+
+fn parse_context(raw: [u8]) -> gprof.model.ContextInfo fails { std.json.Bad } {
+    let c = std.json.Cursor.new(raw)
+    let info = gprof.model.ContextInfo.new()
+    info.version = u32_field_opt(c, "version")?
+    if gprof.parser.textures.obj_field(c, "capabilities")? is .Some(caps) {
+        info.renderer = str_field_opt(caps, "RENDERER")?
+        info.vendor = str_field_opt(caps, "VENDOR")?
+        info.shading_language_version = str_field_opt(caps, "SHADING_LANGUAGE_VERSION")?
+        info.max_texture_size = u32_field_opt(caps, "MAX_TEXTURE_SIZE")?
+        info.max_draw_buffers = u32_field_opt(caps, "MAX_DRAW_BUFFERS")?
+    }
+    if gprof.parser.textures.obj_field(c, "compressedTextures")? is .Some(ct) {
+        if gprof.parser.textures.obj_field(ct, "COMPRESSED_TEXTURE_FORMATS")? is .Some(formats) {
+            if formats.kind()? is .Array {
+                let it = formats
+                while it.next_elem()? is .Some(item) {
+                    if item.kind()? is .Str {
+                        info.compressed_formats.push(item.as_str()?)
+                    }
+                }
+            }
+        }
+    }
+    info
+}
+
+fn max_of_object(c: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let best: u64 = 0
+    if c.kind()? is .Object {
+        let it = c
+        while it.next_field()? is .Some(f) {
+            if f.value.kind()? is .Number {
+                let v = try { f.value.as_u64()? } catch { std.json.Bad { .. } => 0 }
+                if v > best { best = v }
+            }
+        }
+    }
+    best
+}
+
+fn parse_memory(raw: [u8]) -> gprof.model.MemorySummary fails { std.json.Bad } {
+    let c = std.json.Cursor.new(raw)
+    let m = gprof.model.MemorySummary.new()
+    if gprof.parser.textures.obj_field(c, "Buffer")? is .Some(v) { m.buffer_memory_bytes = max_of_object(v)? }
+    if gprof.parser.textures.obj_field(c, "Texture2d")? is .Some(v) { m.texture_memory_bytes = max_of_object(v)? }
+    if gprof.parser.textures.obj_field(c, "Program")? is .Some(v) { m.program_memory_bytes = max_of_object(v)? }
+    if gprof.parser.textures.obj_field(c, "Renderbuffer")? is .Some(v) { m.renderbuffer_memory_bytes = max_of_object(v)? }
+    m
+}
+
+fn parse_init(raw: [u8]) -> InitState fails { std.json.Bad } {
+    let c = std.json.Cursor.new(raw)
+    let st = InitState.new()
+    if gprof.parser.textures.obj_field(c, "DrawState")? is .Some(draw) {
+        if gprof.parser.textures.obj_field(draw, "VIEWPORT")? is .Some(vp) {
+            if vp.kind()? is .Array {
+                if array_len(vp)? >= 4 {
+                    st.viewport = rect_from(vp)
+                    st.viewport_set = true
+                    st.viewport_w_set = u64_present(vp, 2)
+                    st.viewport_h_set = u64_present(vp, 3)
+                }
+            }
+        }
+    }
+    if gprof.parser.textures.obj_field(c, "ScissorState")? is .Some(sc) {
+        st.scissor.enabled = bool_field_opt(sc, "SCISSOR_TEST")? ?? false
+        if gprof.parser.textures.obj_field(sc, "SCISSOR_BOX")? is .Some(box) {
+            if box.kind()? is .Array {
+                if array_len(box)? >= 4 { st.scissor.rect = rect_from(box) }
+            }
+        }
+    }
+    if gprof.parser.textures.obj_field(c, "DepthState")? is .Some(depth) {
+        st.depth_mask = bool_field_opt(depth, "DEPTH_WRITEMASK")? ?? true
+        st.depth_test = bool_field_opt(depth, "DEPTH_TEST")? ?? true
+    }
+    if gprof.parser.textures.obj_field(c, "BlendState")? is .Some(blend) {
+        st.blend = bool_field_opt(blend, "BLEND")? ?? false
+    }
+    if gprof.parser.textures.obj_field(c, "CullState")? is .Some(cull) {
+        st.cull = bool_field_opt(cull, "CULL_FACE")? ?? false
+    }
+    st
+}
+
+/// Feeds the `canvas` root field and walks it for embedded WebGL textures.
+pub fn Root.set_canvas(mut r: Root, raw: [u8]) fails { std.json.Bad } {
+    r.canvas = parse_canvas(raw)?
+    r.has_canvas = true
+    gprof.parser.texwalk.collect(raw, mut r.raw_textures)?
+}
+
+/// Feeds the `context` root field and walks it for embedded WebGL textures.
+pub fn Root.set_context(mut r: Root, raw: [u8]) fails { std.json.Bad } {
+    r.context = parse_context(raw)?
+    r.has_context = true
+    gprof.parser.texwalk.collect(raw, mut r.raw_textures)?
+}
+
+/// Feeds the `initState` root field and walks it for embedded WebGL textures.
+pub fn Root.set_init(mut r: Root, raw: [u8]) fails { std.json.Bad } {
+    r.init = parse_init(raw)?
+    gprof.parser.texwalk.collect(raw, mut r.raw_textures)?
+}
+
+/// Feeds the `memory` root field and walks it for embedded WebGL textures.
+pub fn Root.set_memory(mut r: Root, raw: [u8]) fails { std.json.Bad } {
+    r.memory = parse_memory(raw)?
+    gprof.parser.texwalk.collect(raw, mut r.raw_textures)?
+}
+
+/// Walks a known root field that carries no data of its own (`analyses`, `endState`, `endTime`,
+/// `frameMemory`, `startTime`, `listenCommandsStartTime`, `listenCommandsEndTime`).
+pub fn Root.collect_textures(mut r: Root, raw: [u8]) fails { std.json.Bad } {
+    gprof.parser.texwalk.collect(raw, mut r.raw_textures)?
+}
+
+/// The init state with `VIEWPORT` width/height defaults resolved against the canvas, which may
+/// appear after `initState` in the document.
+pub fn Root.init_for_begin(mut r: Root) -> InitState {
+    let init = r.init
+    if init.viewport_set {
+        if !init.viewport_w_set { init.viewport.width = r.canvas.width ?? 0 }
+        if !init.viewport_h_set { init.viewport.height = r.canvas.height ?? 0 }
+    }
+    init
+}

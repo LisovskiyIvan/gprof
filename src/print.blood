@@ -1,0 +1,188 @@
+namespace gprof.print
+
+// Section printers of the Rust CLI (`crates/gprof-cli/src/print.rs`).
+// Each returns the exact text the Rust `println!` sequence produced.
+
+priv fn pos_text(p: Option<[f32; 3]>) -> str {
+    if p is .Some(v) {
+        "(${std.text.fmt_f32_fixed_ties_even(v[0], 1)}, ${std.text.fmt_f32_fixed_ties_even(v[1], 1)}, ${std.text.fmt_f32_fixed_ties_even(v[2], 1)})"
+    } else {
+        "—"
+    }
+}
+
+priv fn finish(out: std.bytes.Bytes) -> str {
+    out.to_str() ?? ""
+}
+
+pub fn textures_section(capture: gprof.model.ParsedCapture, analysis: gprof.analysis.ComprehensiveAnalysis, top: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Textures Analysis (Total: ${capture.textures.len()}, Memory: ${gprof.report.format_bytes(capture.summary.total_texture_bytes)})\n\n")
+
+    out.push_str("## Memory Categories\n\n")
+    out.push_str("| Category | Count | Total VRAM | Sample IDs |\n")
+    out.push_str("|---|---|---|---|\n")
+    for b in analysis.textures.buckets {
+        let parts: Vec<str> = []
+        for id in b.sample_ids {
+            parts.push("#$id")
+        }
+        let sample = std.text.join(parts, ", ")
+        out.push_str("| ${b.name} | ${b.count} | **${gprof.report.format_bytes(b.total_bytes)}** | $sample |\n")
+    }
+    out.push_str("\n")
+
+    out.push_str(gprof.report.tables.format_textures_table(capture.textures, top))
+    out.push_str("\n")
+    finish(out)
+}
+
+pub fn glow_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# GlowLayer Non-Emissive Occluder Geometry Audit\n\n")
+    out.push_str("- Total Glow Passes: **${analysis.glow.total_draws}** draw calls, **${gprof.report.format_num(analysis.glow.total_triangles)}** triangles\n")
+    out.push_str("- 🟡 **Non-Emissive Occluders:** **${analysis.glow.black_occluder_draws}** draw calls, **${gprof.report.format_num(analysis.glow.black_occluder_triangles)}** triangles (**${std.text.fmt_f64_fixed_ties_even(analysis.glow.occluder_triangle_percentage, 1)}%** of glow geometry)\n")
+    out.push_str("- 🟢 **Active Emissive Glowing:** **${analysis.glow.active_glowing_draws}** draw calls, **${gprof.report.format_num(analysis.glow.active_glowing_triangles)}** triangles\n\n")
+
+    if analysis.glow.top_black_occluders.len() > 0 {
+        out.push_str("## Heaviest Non-Emissive Occluder Meshes:\n\n")
+        out.push_str("| Draw # | Command # | Triangles | Buffer (KB) | World Position (X, Y, Z) |\n")
+        out.push_str("|---|---|---|---|---|\n")
+        for m in analysis.glow.top_black_occluders {
+            let pos = pos_text(m.world_position)
+            let kb = std.text.fmt_f64_fixed_ties_even(m.vertex_buffer_bytes.to_f64() / 1024.0, 1)
+            out.push_str("| #${m.draw_index} | #${m.command_id} | **${gprof.report.format_num(m.triangles)}** | $kb KB | $pos |\n")
+        }
+    }
+    finish(out)
+}
+
+pub fn draws_section(analysis: gprof.analysis.ComprehensiveAnalysis, top: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Heaviest Draw Calls (Top $top)\n\n")
+    out.push_str("- Total Draw Calls: **${analysis.draws.total_draws}**\n")
+    out.push_str("- Total Triangles: **${gprof.report.format_num(analysis.draws.total_triangles)}**\n")
+    out.push_str("- Total Points: **${gprof.report.format_num(analysis.draws.total_points)}**\n\n")
+
+    out.push_str("| Draw # | Triangles | Target FBO | Shader | World Pos | Description |\n")
+    out.push_str("|---|---|---|---|---|---|\n")
+    let shown: u64 = 0
+    for d in analysis.draws.heaviest_draws {
+        if shown >= top { break }
+        shown += 1
+        let pos = pos_text(d.world_position)
+        let cut = d.text.floor_char_boundary(40)
+        let short_desc = if d.text.len() > 40 { "${d.text[0..cut]}..." } else { d.text }
+        out.push_str("| #${d.index} | **${gprof.report.format_num(d.triangles)}** | ${d.fbo_name} | ${d.shader_name.replace("vertex:", "")} | $pos | $short_desc |\n")
+    }
+    finish(out)
+}
+
+pub fn passes_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Render Passes Sequence (Total: ${analysis.passes.total_passes})\n\n")
+    out.push_str("| Pass # | Target FBO | Pass Type | Draws | Triangles | Shaders |\n")
+    out.push_str("|---|---|---|---|---|---|\n")
+    for p in analysis.passes.passes {
+        if p.draw_count > 0 {
+            let names: Vec<str> = []
+            for s in p.shaders {
+                names.push(s.replace("vertex:", ""))
+            }
+            let shaders = std.text.join(names, ", ")
+            out.push_str("| ${p.pass_index} | ${p.fbo_name} | ${p.pass_type} | ${p.draw_count} | ${gprof.report.format_num(p.triangles)} | $shaders |\n")
+        }
+    }
+    finish(out)
+}
+
+pub fn shaders_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Shaders & Program Permutations\n\n")
+    out.push_str("- Total WebGL Programs: **${analysis.shaders.total_programs}**\n")
+    out.push_str("- `useProgram` calls: **${analysis.shaders.use_program_calls}** (redundant: ${analysis.shaders.redundant_use_program_calls})\n")
+    out.push_str("- PBR Shader Variants in single frame: **${analysis.shaders.pbr_variants_count}**\n")
+    out.push_str("- Common PBR Defines count: **${analysis.shaders.pbr_common_defines_count}**\n\n")
+
+    if analysis.shaders.fragmentation_reasons.len() > 0 {
+        out.push_str("## Why PBR Shaders Diverged:\n\n")
+        for r in analysis.shaders.fragmentation_reasons {
+            out.push_str("- ⚠️  $r\n")
+        }
+        out.push_str("\n")
+    }
+
+    out.push_str("## PBR Variants by Draw Count:\n\n")
+    out.push_str("| Program ID | Draws | Unique Defines vs Common Baseline |\n")
+    out.push_str("|---|---|---|\n")
+    for v in analysis.shaders.pbr_variants {
+        let diff_str = if v.unique_defines.len() == 0 { "None (Baseline)" } else { std.text.join(v.unique_defines, ", ") }
+        out.push_str("| #${v.program_id} | ${v.draw_count} | `$diff_str` |\n")
+    }
+    finish(out)
+}
+
+pub fn particles_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# GPU Particles (Transform Feedback)\n\n")
+    out.push_str("- Active Systems: **${analysis.particles.systems_count}**\n")
+    out.push_str("- Total Active Particles: **${gprof.report.format_num(analysis.particles.total_particles)}** points\n")
+    out.push_str("- Total Quad Triangles: **${gprof.report.format_num(analysis.particles.total_quad_triangles)}**\n\n")
+
+    out.push_str("| System # | Update Draw # | Render Draw # | Particle Count | Quad Triangles |\n")
+    out.push_str("|---|---|---|---|---|\n")
+    let i: u64 = 0
+    for sys in analysis.particles.systems {
+        i += 1
+        let rend = if sys.render_draw_index is .Some(idx) { "#$idx" } else { "—" }
+        out.push_str("| $i | #${sys.update_draw_index} | $rend | **${gprof.report.format_num(sys.particle_count)}** | ${gprof.report.format_num(sys.quads_rendered)} |\n")
+    }
+    finish(out)
+}
+
+pub fn uploads_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Dynamic Texture Uploads\n\n")
+    out.push_str("- Total per-frame uploads: **${analysis.uploads.total_uploads}**\n\n")
+
+    out.push_str("| # | Command | Target | Dimensions | Stack Trace |\n")
+    out.push_str("|---|---|---|---|---|\n")
+    let i: u64 = 0
+    for u in analysis.uploads.uploads {
+        i += 1
+        let frames: Vec<str> = []
+        let taken: u64 = 0
+        for f in u.stack_trace {
+            if taken >= 2 { break }
+            taken += 1
+            frames.push(f.clone())
+        }
+        let joined = std.text.join(frames, " → ")
+        let st_str = if joined.len() == 0 { "—" } else { joined }
+        out.push_str("| $i | ${u.name} | ${u.target} | ${u.width}x${u.height} | `$st_str` |\n")
+    }
+    finish(out)
+}
+
+pub fn instancing_section(analysis: gprof.analysis.ComprehensiveAnalysis) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Instancing & Batching Audit\n\n")
+    out.push_str("- Potential Saved Draw Calls: **-${analysis.instancing.total_potential_saved_draws}** calls/frame\n")
+    out.push_str("- Candidate Groups: **${analysis.instancing.total_candidates_groups}**\n\n")
+
+    out.push_str("| Buffer (KB) | Tris/Instance | Calls | Total Tris | Potential Saved | Sample Draws |\n")
+    out.push_str("|---|---|---|---|---|---|\n")
+    for c in analysis.instancing.candidates {
+        let parts: Vec<str> = []
+        let taken: u64 = 0
+        for idx in c.draw_indices {
+            if taken >= 4 { break }
+            taken += 1
+            parts.push("#$idx")
+        }
+        let draws_sample = std.text.join(parts, ", ")
+        let kb = std.text.fmt_f64_fixed_ties_even(c.position_buffer_bytes.to_f64() / 1024.0, 1)
+        out.push_str("| $kb KB | ${gprof.report.format_num(c.triangles_per_instance)} | **${c.draw_count}** | ${gprof.report.format_num(c.total_triangles)} | **-${c.potential_saved_draws} calls** | $draws_sample |\n")
+    }
+    finish(out)
+}

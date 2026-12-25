@@ -1,0 +1,232 @@
+namespace gprof.analysis.compression
+
+// Port of `crates/gprof-core/src/analysis/compression.rs`.
+// Field and function names are kept 1:1 with the Rust module.
+
+@derive(std.Json)
+pub struct NpotTextureItem {
+    pub id: u32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub memory_bytes: u64 = 0
+    pub draw_count: u64 = 0
+    pub is_float: bool = false
+}
+
+pub fn NpotTextureItem.new() -> NpotTextureItem { NpotTextureItem {} }
+
+@derive(std.Json)
+pub struct CompressionAnalysis {
+    pub total_textures: u64 = 0
+    pub uncompressed_color_count: u64 = 0
+    pub uncompressed_color_bytes: u64 = 0
+    pub compressed_count: u64 = 0
+    pub compressed_bytes: u64 = 0
+    pub unknown_count: u64 = 0
+    pub unknown_bytes: u64 = 0
+    pub estimated_ktx2_bc7_bytes: u64 = 0
+    pub estimated_ktx2_savings_bytes: u64 = 0
+    pub float_vat_bytes: u64 = 0
+    pub estimated_half_float_savings_bytes: u64 = 0
+    pub npot_count: u64 = 0
+    pub npot_textures: Vec<NpotTextureItem> = []
+    pub warnings: Vec<str> = []
+}
+
+pub fn CompressionAnalysis.new() -> CompressionAnalysis { CompressionAnalysis {} }
+
+// Rust uses `{:.1}`; ties-to-even matches its formatting behaviour.
+priv fn mb_text(bytes: u64) -> str {
+    std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / (1024.0 * 1024.0), 1)
+}
+
+pub fn analyze_compression(textures: [gprof.model.TextureItem]) -> CompressionAnalysis {
+    let uncompressed_color_count: u64 = 0
+    let uncompressed_color_bytes: u64 = 0
+    let compressed_count: u64 = 0
+    let compressed_bytes: u64 = 0
+    let unknown_count: u64 = 0
+    let unknown_bytes: u64 = 0
+    let float_vat_bytes: u64 = 0
+    let npot_textures: Vec<NpotTextureItem> = []
+
+    for t in textures {
+        let is_float = t.format_name.contains("FLOAT") || t.internal_format_name.contains("FLOAT") || t.internal_format_name.contains("32F") || t.type_name.contains("FLOAT")
+
+        if !t.is_pot {
+            npot_textures.push(NpotTextureItem {
+                id: t.id,
+                width: t.width,
+                height: t.height,
+                memory_bytes: t.length,
+                draw_count: t.draw_count,
+                is_float,
+            })
+        }
+
+        match t.compression_status {
+            .Compressed => {
+                compressed_count += 1
+                compressed_bytes += t.length
+            }
+            .Unknown => {
+                unknown_count += 1
+                unknown_bytes += t.length
+            }
+            .Uncompressed => {
+                if t.category == .GpuAnimationData || is_float {
+                    float_vat_bytes += t.length
+                } else if t.category == .ColorMaterial {
+                    uncompressed_color_count += 1
+                    uncompressed_color_bytes += t.length
+                }
+            }
+        }
+    }
+
+    // BC7 / ASTC 4x4 compresses RGBA8 (4 bytes/px) to 1 byte/px (4x reduction)
+    let estimated_ktx2_bc7_bytes = uncompressed_color_bytes / 4
+    let estimated_ktx2_savings_bytes = uncompressed_color_bytes.saturating_sub(estimated_ktx2_bc7_bytes)
+
+    // Half-float RGBA16F (8 bytes/px) saves 50% over RGBA32F (16 bytes/px)
+    let estimated_half_float_savings_bytes = float_vat_bytes / 2
+
+    let warnings: Vec<str> = []
+    if uncompressed_color_bytes > 50 * 1024 * 1024 {
+        let mb_total = mb_text(uncompressed_color_bytes)
+        let mb = mb_text(estimated_ktx2_savings_bytes)
+        let msg = "[Calculated Estimate] ${uncompressed_color_count} uncompressed color textures take ${mb_total} MB VRAM. Converting to KTX2 (Basis Universal / BC7 / ASTC) provides a theoretical upper-bound reduction of up to ${mb} MB VRAM (~75%). Content entropy, alpha channels, and target hardware formats will affect actual savings."
+        warnings.push(msg)
+    }
+
+    if float_vat_bytes > 50 * 1024 * 1024 {
+        let mb_float = mb_text(float_vat_bytes)
+        let mb = mb_text(estimated_half_float_savings_bytes)
+        let msg = "[Hypothesis / Candidate] Float/VAT textures take ${mb_float} MB VRAM. Color block compression cannot be applied to vertex animation data. Experimentally test switching to HALF_FLOAT (RGBA16F) if precision does not degrade animations, potentially saving up to ${mb} MB VRAM (50%)."
+        warnings.push(msg)
+    }
+
+    let non_float_npot: u64 = 0
+    for t in npot_textures {
+        if !t.is_float {
+            non_float_npot += 1
+        }
+    }
+    if non_float_npot > 0 {
+        let msg = "[Observed Fact] ${non_float_npot} non-data textures have Non-Power-of-Two (NPOT) dimensions. WebGL 2 fully supports NPOT mipmaps and repeat wrapping, but WebGL 1 fallback requires CLAMP_TO_EDGE and no mipmaps. Verify if mipmapping and wrap modes match target platform requirements."
+        warnings.push(msg)
+    }
+
+    CompressionAnalysis {
+        total_textures: textures.len(),
+        uncompressed_color_count,
+        uncompressed_color_bytes,
+        compressed_count,
+        compressed_bytes,
+        unknown_count,
+        unknown_bytes,
+        estimated_ktx2_bc7_bytes,
+        estimated_ktx2_savings_bytes,
+        float_vat_bytes,
+        estimated_half_float_savings_bytes,
+        npot_count: npot_textures.len(),
+        npot_textures,
+        warnings,
+    }
+}
+
+priv fn test_texture(id: u32, width: u32, height: u32, length: u64) -> gprof.model.TextureItem {
+    let t = gprof.model.TextureItem.new()
+    t.id = id
+    t.width = width
+    t.height = height
+    t.length = length
+    t.is_pot = true
+    t
+}
+
+test "compression: empty input" {
+    let ts: Vec<gprof.model.TextureItem> = []
+    let r = analyze_compression(ts)
+    assert r.total_textures == 0
+    assert r.uncompressed_color_count == 0
+    assert r.compressed_count == 0
+    assert r.unknown_count == 0
+    assert r.estimated_ktx2_bc7_bytes == 0
+    assert r.estimated_ktx2_savings_bytes == 0
+    assert r.float_vat_bytes == 0
+    assert r.estimated_half_float_savings_bytes == 0
+    assert r.npot_count == 0
+    assert r.npot_textures.len() == 0
+    assert r.warnings.len() == 0
+}
+
+test "compression: one uncompressed color item" {
+    let t = test_texture(5, 1024, 1024, 4_194_304)
+    t.category = .ColorMaterial
+    t.compression_status = .Uncompressed
+    let ts: Vec<gprof.model.TextureItem> = [t]
+    let r = analyze_compression(ts)
+    assert r.total_textures == 1
+    assert r.uncompressed_color_count == 1
+    assert r.uncompressed_color_bytes == 4_194_304
+    assert r.estimated_ktx2_bc7_bytes == 1_048_576
+    assert r.estimated_ktx2_savings_bytes == 3_145_728
+    assert r.npot_count == 0
+    assert r.warnings.len() == 0
+}
+
+test "compression: realistic mix with warnings" {
+    let ts: Vec<gprof.model.TextureItem> = []
+
+    let color = test_texture(1, 4096, 4096, 67_108_864)
+    color.category = .ColorMaterial
+    color.compression_status = .Uncompressed
+    ts.push(color)
+
+    let vat = test_texture(2, 4096, 4096, 67_108_864)
+    vat.category = .GpuAnimationData
+    vat.compression_status = .Uncompressed
+    vat.internal_format_name = "32F"
+    ts.push(vat)
+
+    let packed = test_texture(3, 512, 512, 262_144)
+    packed.category = .ColorMaterial
+    packed.compression_status = .Compressed
+    ts.push(packed)
+
+    let odd = test_texture(4, 300, 150, 180_000)
+    odd.is_pot = false
+    odd.category = .ColorMaterial
+    odd.compression_status = .Unknown
+    ts.push(odd)
+
+    let odd_float = test_texture(5, 100, 50, 20_000)
+    odd_float.is_pot = false
+    odd_float.format_name = "FLOAT"
+    odd_float.compression_status = .Uncompressed
+    ts.push(odd_float)
+
+    let r = analyze_compression(ts)
+    assert r.total_textures == 5
+    assert r.uncompressed_color_count == 1
+    assert r.uncompressed_color_bytes == 67_108_864
+    assert r.compressed_count == 1
+    assert r.compressed_bytes == 262_144
+    assert r.unknown_count == 1
+    assert r.unknown_bytes == 180_000
+    assert r.float_vat_bytes == 67_128_864
+    assert r.estimated_ktx2_bc7_bytes == 16_777_216
+    assert r.estimated_ktx2_savings_bytes == 50_331_648
+    assert r.estimated_half_float_savings_bytes == 33_564_432
+    assert r.npot_count == 2
+    assert r.npot_textures.len() == 2
+    assert r.npot_textures[0].id == 4u32 && !r.npot_textures[0].is_float
+    assert r.npot_textures[1].id == 5u32 && r.npot_textures[1].is_float
+    assert r.warnings.len() == 3
+    assert r.warnings[0].contains("1 uncompressed color textures take 64.0 MB")
+    assert r.warnings[0].contains("48.0 MB")
+    assert r.warnings[1].contains("Float/VAT textures take 64.0 MB")
+    assert r.warnings[1].contains("32.0 MB")
+    assert r.warnings[2].contains("1 non-data textures have Non-Power-of-Two")
+}

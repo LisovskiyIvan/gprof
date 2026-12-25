@@ -1,0 +1,833 @@
+# Render Passes Sequence (Total: 829)
+
+| Pass # | Target FBO | Pass Type | Draws | Triangles | Shaders |
+|---|---|---|---|---|---|
+| 0 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 1 | GlowFBO | GlowLayer Generation | 6 | 130,000 | glowMapGeneration |
+| 2 | BlurFBO_A | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 3 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 4 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 4 | 155,072 | gpuUpdateParticles, gpuRenderParticles |
+| 5 | Default Backbuffer | Main Scene (Color + Depth) | 17 | 242,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 6 | Default Backbuffer | Overlay / Weapon Camera | 2 | 30,000 | pbrOverlay |
+| 7 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 8 | GlowFBO | GlowLayer Generation | 6 | 105,000 | glowMapGeneration |
+| 9 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 10 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 11 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 12 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 13 | Default Backbuffer | Main Scene (Color + Depth) | 60 | 1,246,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 14 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 15 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 16 | GlowFBO | GlowLayer Generation | 5 | 120,000 | glowMapGeneration |
+| 17 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 18 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 19 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 20 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 21 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,190,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 22 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 23 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 24 | GlowFBO | GlowLayer Generation | 6 | 140,000 | glowMapGeneration |
+| 25 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 26 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 27 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 28 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 29 | Default Backbuffer | Main Scene (Color + Depth) | 61 | 1,321,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 30 | Default Backbuffer | Overlay / Weapon Camera | 3 | 45,000 | pbrOverlay |
+| 31 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 32 | GlowFBO | GlowLayer Generation | 4 | 100,000 | glowMapGeneration |
+| 33 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 34 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 35 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 36 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 37 | Default Backbuffer | Main Scene (Color + Depth) | 64 | 1,308,400 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 38 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 39 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 40 | GlowFBO | GlowLayer Generation | 8 | 210,000 | glowMapGeneration |
+| 41 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 42 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 43 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 44 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 45 | Default Backbuffer | Main Scene (Color + Depth) | 66 | 1,272,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 46 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 47 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 48 | GlowFBO | GlowLayer Generation | 6 | 90,000 | glowMapGeneration |
+| 49 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 50 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 51 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 52 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 53 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,092,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 54 | Default Backbuffer | Overlay / Weapon Camera | 3 | 45,000 | pbrOverlay |
+| 55 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 56 | GlowFBO | GlowLayer Generation | 7 | 140,000 | glowMapGeneration |
+| 57 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 58 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 59 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 60 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 61 | Default Backbuffer | Main Scene (Color + Depth) | 54 | 1,127,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 62 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 63 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 64 | GlowFBO | GlowLayer Generation | 6 | 115,000 | glowMapGeneration |
+| 65 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 66 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 67 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 68 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 69 | Default Backbuffer | Main Scene (Color + Depth) | 55 | 1,045,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 70 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 71 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 72 | GlowFBO | GlowLayer Generation | 4 | 85,000 | glowMapGeneration |
+| 73 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 74 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 75 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 76 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 77 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 920,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 78 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 79 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 80 | GlowFBO | GlowLayer Generation | 4 | 65,000 | glowMapGeneration |
+| 81 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 82 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 83 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 84 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 85 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,205,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 86 | Default Backbuffer | Overlay / Weapon Camera | 5 | 70,000 | pbrOverlay |
+| 87 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 88 | GlowFBO | GlowLayer Generation | 6 | 125,000 | glowMapGeneration |
+| 89 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 90 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 91 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 92 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 93 | Default Backbuffer | Main Scene (Color + Depth) | 57 | 941,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 94 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 95 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 96 | GlowFBO | GlowLayer Generation | 6 | 150,000 | glowMapGeneration |
+| 97 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 98 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 99 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 100 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 101 | Default Backbuffer | Main Scene (Color + Depth) | 47 | 875,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 102 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 103 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 104 | GlowFBO | GlowLayer Generation | 7 | 115,000 | glowMapGeneration |
+| 105 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 106 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 107 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 108 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 109 | Default Backbuffer | Main Scene (Color + Depth) | 53 | 1,079,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 110 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 111 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 112 | GlowFBO | GlowLayer Generation | 6 | 180,000 | glowMapGeneration |
+| 113 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 114 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 115 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 116 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 117 | Default Backbuffer | Main Scene (Color + Depth) | 53 | 1,092,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 118 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 119 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 120 | GlowFBO | GlowLayer Generation | 5 | 100,000 | glowMapGeneration |
+| 121 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 122 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 123 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 124 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 125 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,328,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 126 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 127 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 128 | GlowFBO | GlowLayer Generation | 8 | 180,000 | glowMapGeneration |
+| 129 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 130 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 131 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 132 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 133 | Default Backbuffer | Main Scene (Color + Depth) | 45 | 953,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 134 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 135 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 136 | GlowFBO | GlowLayer Generation | 5 | 115,000 | glowMapGeneration |
+| 137 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 138 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 139 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 140 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 141 | Default Backbuffer | Main Scene (Color + Depth) | 53 | 995,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 142 | Default Backbuffer | Overlay / Weapon Camera | 3 | 45,000 | pbrOverlay |
+| 143 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 144 | GlowFBO | GlowLayer Generation | 4 | 120,000 | glowMapGeneration |
+| 145 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 146 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 147 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 148 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 149 | Default Backbuffer | Main Scene (Color + Depth) | 59 | 1,163,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 150 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 151 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 152 | GlowFBO | GlowLayer Generation | 7 | 155,000 | glowMapGeneration |
+| 153 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 154 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 155 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 156 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 157 | Default Backbuffer | Main Scene (Color + Depth) | 50 | 989,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 158 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 159 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 160 | GlowFBO | GlowLayer Generation | 6 | 125,000 | glowMapGeneration |
+| 161 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 162 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 163 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 164 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 165 | Default Backbuffer | Main Scene (Color + Depth) | 51 | 983,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 166 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 167 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 168 | GlowFBO | GlowLayer Generation | 4 | 100,000 | glowMapGeneration |
+| 169 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 170 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 171 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 172 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 173 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,021,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 174 | Default Backbuffer | Overlay / Weapon Camera | 4 | 45,000 | pbrOverlay |
+| 175 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 176 | GlowFBO | GlowLayer Generation | 6 | 135,000 | glowMapGeneration |
+| 177 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 178 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 179 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 180 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 181 | Default Backbuffer | Main Scene (Color + Depth) | 57 | 1,124,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 182 | Default Backbuffer | Overlay / Weapon Camera | 5 | 55,000 | pbrOverlay |
+| 183 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 184 | GlowFBO | GlowLayer Generation | 8 | 165,000 | glowMapGeneration |
+| 185 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 186 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 187 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 188 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 189 | Default Backbuffer | Main Scene (Color + Depth) | 59 | 1,128,400 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 190 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 191 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 192 | GlowFBO | GlowLayer Generation | 7 | 175,000 | glowMapGeneration |
+| 193 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 194 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 195 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 196 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 197 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,175,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 198 | Default Backbuffer | Overlay / Weapon Camera | 5 | 55,000 | pbrOverlay |
+| 199 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 200 | GlowFBO | GlowLayer Generation | 6 | 140,000 | glowMapGeneration |
+| 201 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 202 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 203 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 204 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 205 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,149,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 206 | Default Backbuffer | Overlay / Weapon Camera | 5 | 55,000 | pbrOverlay |
+| 207 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 208 | GlowFBO | GlowLayer Generation | 7 | 100,000 | glowMapGeneration |
+| 209 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 210 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 211 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 212 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 213 | Default Backbuffer | Main Scene (Color + Depth) | 49 | 1,041,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 214 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 215 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 216 | GlowFBO | GlowLayer Generation | 4 | 65,000 | glowMapGeneration |
+| 217 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 218 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 219 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 220 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 221 | Default Backbuffer | Main Scene (Color + Depth) | 59 | 1,151,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 222 | Default Backbuffer | Overlay / Weapon Camera | 3 | 45,000 | pbrOverlay |
+| 223 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 224 | GlowFBO | GlowLayer Generation | 7 | 150,000 | glowMapGeneration |
+| 225 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 226 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 227 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 228 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 229 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 988,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 230 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 231 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 232 | GlowFBO | GlowLayer Generation | 6 | 130,000 | glowMapGeneration |
+| 233 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 234 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 235 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 236 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 237 | Default Backbuffer | Main Scene (Color + Depth) | 45 | 966,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 238 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 239 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 240 | GlowFBO | GlowLayer Generation | 8 | 180,000 | glowMapGeneration |
+| 241 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 242 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 243 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 244 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 245 | Default Backbuffer | Main Scene (Color + Depth) | 49 | 1,114,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 246 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 247 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 248 | GlowFBO | GlowLayer Generation | 6 | 130,000 | glowMapGeneration |
+| 249 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 250 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 251 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 252 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 253 | Default Backbuffer | Main Scene (Color + Depth) | 45 | 785,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 254 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 255 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 256 | GlowFBO | GlowLayer Generation | 4 | 80,000 | glowMapGeneration |
+| 257 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 258 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 259 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 260 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 261 | Default Backbuffer | Main Scene (Color + Depth) | 52 | 1,014,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 262 | Default Backbuffer | Overlay / Weapon Camera | 3 | 45,000 | pbrOverlay |
+| 263 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 264 | GlowFBO | GlowLayer Generation | 8 | 205,000 | glowMapGeneration |
+| 265 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 266 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 267 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 268 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 269 | Default Backbuffer | Main Scene (Color + Depth) | 44 | 810,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 270 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 271 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 272 | GlowFBO | GlowLayer Generation | 7 | 195,000 | glowMapGeneration |
+| 273 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 274 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 275 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 276 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 277 | Default Backbuffer | Main Scene (Color + Depth) | 47 | 820,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 278 | Default Backbuffer | Overlay / Weapon Camera | 5 | 55,000 | pbrOverlay |
+| 279 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 280 | GlowFBO | GlowLayer Generation | 5 | 115,000 | glowMapGeneration |
+| 281 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 282 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 283 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 284 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 285 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,241,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 286 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 287 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 288 | GlowFBO | GlowLayer Generation | 7 | 145,000 | glowMapGeneration |
+| 289 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 290 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 291 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 292 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 293 | Default Backbuffer | Main Scene (Color + Depth) | 57 | 1,112,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 294 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 295 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 296 | GlowFBO | GlowLayer Generation | 8 | 115,000 | glowMapGeneration |
+| 297 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 298 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 299 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 300 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 301 | Default Backbuffer | Main Scene (Color + Depth) | 68 | 1,277,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 302 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 303 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 304 | GlowFBO | GlowLayer Generation | 7 | 190,000 | glowMapGeneration |
+| 305 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 306 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 307 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 308 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 309 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,019,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 310 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 311 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 312 | GlowFBO | GlowLayer Generation | 6 | 80,000 | glowMapGeneration |
+| 313 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 314 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 315 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 316 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 317 | Default Backbuffer | Main Scene (Color + Depth) | 54 | 970,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 318 | Default Backbuffer | Overlay / Weapon Camera | 5 | 70,000 | pbrOverlay |
+| 319 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 320 | GlowFBO | GlowLayer Generation | 8 | 105,000 | glowMapGeneration |
+| 321 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 322 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 323 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 324 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 325 | Default Backbuffer | Main Scene (Color + Depth) | 49 | 1,079,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 326 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 327 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 328 | GlowFBO | GlowLayer Generation | 4 | 70,000 | glowMapGeneration |
+| 329 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 330 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 331 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 332 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 333 | Default Backbuffer | Main Scene (Color + Depth) | 54 | 1,036,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 334 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 335 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 336 | GlowFBO | GlowLayer Generation | 5 | 105,000 | glowMapGeneration |
+| 337 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 338 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 339 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 340 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 341 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,028,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 342 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 343 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 344 | GlowFBO | GlowLayer Generation | 5 | 95,000 | glowMapGeneration |
+| 345 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 346 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 347 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 348 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 349 | Default Backbuffer | Main Scene (Color + Depth) | 50 | 865,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 350 | Default Backbuffer | Overlay / Weapon Camera | 3 | 45,000 | pbrOverlay |
+| 351 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 352 | GlowFBO | GlowLayer Generation | 4 | 120,000 | glowMapGeneration |
+| 353 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 354 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 355 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 356 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 357 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,466,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 358 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 359 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 360 | GlowFBO | GlowLayer Generation | 4 | 105,000 | glowMapGeneration |
+| 361 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 362 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 363 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 364 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 365 | Default Backbuffer | Main Scene (Color + Depth) | 59 | 1,059,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 366 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 367 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 368 | GlowFBO | GlowLayer Generation | 5 | 110,000 | glowMapGeneration |
+| 369 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 370 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 371 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 372 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 373 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 841,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 374 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 375 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 376 | GlowFBO | GlowLayer Generation | 4 | 50,000 | glowMapGeneration |
+| 377 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 378 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 379 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 380 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 381 | Default Backbuffer | Main Scene (Color + Depth) | 61 | 1,271,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 382 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 383 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 384 | GlowFBO | GlowLayer Generation | 8 | 190,000 | glowMapGeneration |
+| 385 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 386 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 387 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 388 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 389 | Default Backbuffer | Main Scene (Color + Depth) | 46 | 802,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 390 | Default Backbuffer | Overlay / Weapon Camera | 4 | 60,000 | pbrOverlay |
+| 391 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 392 | GlowFBO | GlowLayer Generation | 8 | 185,000 | glowMapGeneration |
+| 393 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 394 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 395 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 396 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 397 | Default Backbuffer | Main Scene (Color + Depth) | 67 | 1,120,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 398 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 399 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 400 | GlowFBO | GlowLayer Generation | 4 | 85,000 | glowMapGeneration |
+| 401 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 402 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 403 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 404 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 405 | Default Backbuffer | Main Scene (Color + Depth) | 55 | 1,180,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 406 | Default Backbuffer | Overlay / Weapon Camera | 4 | 45,000 | pbrOverlay |
+| 407 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 408 | GlowFBO | GlowLayer Generation | 6 | 90,000 | glowMapGeneration |
+| 409 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 410 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 411 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 412 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 413 | Default Backbuffer | Main Scene (Color + Depth) | 55 | 1,167,400 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 414 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 415 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 416 | GlowFBO | GlowLayer Generation | 8 | 130,000 | glowMapGeneration |
+| 417 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 418 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 419 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 420 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 421 | Default Backbuffer | Main Scene (Color + Depth) | 64 | 1,112,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 422 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 423 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 424 | GlowFBO | GlowLayer Generation | 8 | 150,000 | glowMapGeneration |
+| 425 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 426 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 427 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 428 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 429 | Default Backbuffer | Main Scene (Color + Depth) | 46 | 923,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 430 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 431 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 432 | GlowFBO | GlowLayer Generation | 7 | 175,000 | glowMapGeneration |
+| 433 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 434 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 435 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 436 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 437 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 937,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 438 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 439 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 440 | GlowFBO | GlowLayer Generation | 4 | 70,000 | glowMapGeneration |
+| 441 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 442 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 443 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 444 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 445 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 895,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 446 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 447 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 448 | GlowFBO | GlowLayer Generation | 4 | 105,000 | glowMapGeneration |
+| 449 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 450 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 451 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 452 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 453 | Default Backbuffer | Main Scene (Color + Depth) | 67 | 1,329,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 454 | Default Backbuffer | Overlay / Weapon Camera | 5 | 50,000 | pbrOverlay |
+| 455 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 456 | GlowFBO | GlowLayer Generation | 4 | 120,000 | glowMapGeneration |
+| 457 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 458 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 459 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 460 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 461 | Default Backbuffer | Main Scene (Color + Depth) | 55 | 1,157,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 462 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 463 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 464 | GlowFBO | GlowLayer Generation | 7 | 180,000 | glowMapGeneration |
+| 465 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 466 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 467 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 468 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 469 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 891,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 470 | Default Backbuffer | Overlay / Weapon Camera | 4 | 40,000 | pbrOverlay |
+| 471 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 472 | GlowFBO | GlowLayer Generation | 6 | 135,000 | glowMapGeneration |
+| 473 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 474 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 475 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 476 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 477 | Default Backbuffer | Main Scene (Color + Depth) | 62 | 1,150,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 478 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 479 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 480 | GlowFBO | GlowLayer Generation | 5 | 110,000 | glowMapGeneration |
+| 481 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 482 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 483 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 484 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 485 | Default Backbuffer | Main Scene (Color + Depth) | 52 | 952,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 486 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 487 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 488 | GlowFBO | GlowLayer Generation | 6 | 165,000 | glowMapGeneration |
+| 489 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 490 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 491 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 492 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 493 | Default Backbuffer | Main Scene (Color + Depth) | 45 | 896,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 494 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 495 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 496 | GlowFBO | GlowLayer Generation | 8 | 220,000 | glowMapGeneration |
+| 497 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 498 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 499 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 500 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 501 | Default Backbuffer | Main Scene (Color + Depth) | 52 | 1,007,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 502 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 503 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 504 | GlowFBO | GlowLayer Generation | 4 | 105,000 | glowMapGeneration |
+| 505 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 506 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 507 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 508 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 509 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,230,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 510 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 511 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 512 | GlowFBO | GlowLayer Generation | 7 | 165,000 | glowMapGeneration |
+| 513 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 514 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 515 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 516 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 517 | Default Backbuffer | Main Scene (Color + Depth) | 59 | 1,208,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 518 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 519 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 520 | GlowFBO | GlowLayer Generation | 7 | 125,000 | glowMapGeneration |
+| 521 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 522 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 523 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 524 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 525 | Default Backbuffer | Main Scene (Color + Depth) | 48 | 897,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 526 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 527 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 528 | GlowFBO | GlowLayer Generation | 4 | 70,000 | glowMapGeneration |
+| 529 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 530 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 531 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 532 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 533 | Default Backbuffer | Main Scene (Color + Depth) | 53 | 1,124,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 534 | Default Backbuffer | Overlay / Weapon Camera | 4 | 40,000 | pbrOverlay |
+| 535 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 536 | GlowFBO | GlowLayer Generation | 4 | 65,000 | glowMapGeneration |
+| 537 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 538 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 539 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 540 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 541 | Default Backbuffer | Main Scene (Color + Depth) | 62 | 1,355,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 542 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 543 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 544 | GlowFBO | GlowLayer Generation | 7 | 130,000 | glowMapGeneration |
+| 545 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 546 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 547 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 548 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 549 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,260,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 550 | Default Backbuffer | Overlay / Weapon Camera | 4 | 45,000 | pbrOverlay |
+| 551 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 552 | GlowFBO | GlowLayer Generation | 5 | 105,000 | glowMapGeneration |
+| 553 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 554 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 555 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 556 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 557 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,316,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 558 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 559 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 560 | GlowFBO | GlowLayer Generation | 5 | 90,000 | glowMapGeneration |
+| 561 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 562 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 563 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 564 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 565 | Default Backbuffer | Main Scene (Color + Depth) | 68 | 1,361,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 566 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 567 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 568 | GlowFBO | GlowLayer Generation | 8 | 165,000 | glowMapGeneration |
+| 569 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 570 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 571 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 572 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 573 | Default Backbuffer | Main Scene (Color + Depth) | 57 | 1,182,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 574 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 575 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 576 | GlowFBO | GlowLayer Generation | 7 | 110,000 | glowMapGeneration |
+| 577 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 578 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 579 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 580 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 581 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,160,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 582 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 583 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 584 | GlowFBO | GlowLayer Generation | 8 | 160,000 | glowMapGeneration |
+| 585 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 586 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 587 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 588 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 589 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,279,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 590 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 591 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 592 | GlowFBO | GlowLayer Generation | 5 | 95,000 | glowMapGeneration |
+| 593 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 594 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 595 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 596 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 597 | Default Backbuffer | Main Scene (Color + Depth) | 44 | 815,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 598 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 599 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 600 | GlowFBO | GlowLayer Generation | 6 | 115,000 | glowMapGeneration |
+| 601 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 602 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 603 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 604 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 605 | Default Backbuffer | Main Scene (Color + Depth) | 54 | 985,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 606 | Default Backbuffer | Overlay / Weapon Camera | 5 | 55,000 | pbrOverlay |
+| 607 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 608 | GlowFBO | GlowLayer Generation | 7 | 160,000 | glowMapGeneration |
+| 609 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 610 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 611 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 612 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 613 | Default Backbuffer | Main Scene (Color + Depth) | 55 | 928,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 614 | Default Backbuffer | Overlay / Weapon Camera | 5 | 55,000 | pbrOverlay |
+| 615 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 616 | GlowFBO | GlowLayer Generation | 7 | 140,000 | glowMapGeneration |
+| 617 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 618 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 619 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 620 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 621 | Default Backbuffer | Main Scene (Color + Depth) | 50 | 935,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 622 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 623 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 624 | GlowFBO | GlowLayer Generation | 4 | 100,000 | glowMapGeneration |
+| 625 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 626 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 627 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 628 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 629 | Default Backbuffer | Main Scene (Color + Depth) | 68 | 1,392,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 630 | Default Backbuffer | Overlay / Weapon Camera | 4 | 55,000 | pbrOverlay |
+| 631 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 632 | GlowFBO | GlowLayer Generation | 7 | 140,000 | glowMapGeneration |
+| 633 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 634 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 635 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 636 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 637 | Default Backbuffer | Main Scene (Color + Depth) | 57 | 1,253,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 638 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 639 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 640 | GlowFBO | GlowLayer Generation | 4 | 65,000 | glowMapGeneration |
+| 641 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 642 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 643 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 644 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 645 | Default Backbuffer | Main Scene (Color + Depth) | 50 | 962,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 646 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 647 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 648 | GlowFBO | GlowLayer Generation | 6 | 100,000 | glowMapGeneration |
+| 649 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 650 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 651 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 652 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 653 | Default Backbuffer | Main Scene (Color + Depth) | 68 | 1,352,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 654 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 655 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 656 | GlowFBO | GlowLayer Generation | 8 | 150,000 | glowMapGeneration |
+| 657 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 658 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 659 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 660 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 661 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,169,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 662 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 663 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 664 | GlowFBO | GlowLayer Generation | 8 | 135,000 | glowMapGeneration |
+| 665 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 666 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 667 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 668 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 669 | Default Backbuffer | Main Scene (Color + Depth) | 68 | 1,309,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 670 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 671 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 672 | GlowFBO | GlowLayer Generation | 5 | 150,000 | glowMapGeneration |
+| 673 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 674 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 675 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 676 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 677 | Default Backbuffer | Main Scene (Color + Depth) | 47 | 904,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 678 | Default Backbuffer | Overlay / Weapon Camera | 3 | 40,000 | pbrOverlay |
+| 679 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 680 | GlowFBO | GlowLayer Generation | 5 | 135,000 | glowMapGeneration |
+| 681 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 682 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 683 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 684 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 685 | Default Backbuffer | Main Scene (Color + Depth) | 46 | 1,003,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 686 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 687 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 688 | GlowFBO | GlowLayer Generation | 6 | 145,000 | glowMapGeneration |
+| 689 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 690 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 691 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 692 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 693 | Default Backbuffer | Main Scene (Color + Depth) | 61 | 1,163,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 694 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 695 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 696 | GlowFBO | GlowLayer Generation | 6 | 120,000 | glowMapGeneration |
+| 697 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 698 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 699 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 700 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 701 | Default Backbuffer | Main Scene (Color + Depth) | 56 | 1,136,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 702 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 703 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 704 | GlowFBO | GlowLayer Generation | 6 | 90,000 | glowMapGeneration |
+| 705 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 706 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 707 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 708 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 709 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,205,400 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 710 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 711 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 712 | GlowFBO | GlowLayer Generation | 7 | 190,000 | glowMapGeneration |
+| 713 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 714 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 715 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 716 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 717 | Default Backbuffer | Main Scene (Color + Depth) | 57 | 1,030,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 718 | Default Backbuffer | Overlay / Weapon Camera | 4 | 60,000 | pbrOverlay |
+| 719 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 720 | GlowFBO | GlowLayer Generation | 8 | 170,000 | glowMapGeneration |
+| 721 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 722 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 723 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 724 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 725 | Default Backbuffer | Main Scene (Color + Depth) | 52 | 1,152,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 726 | Default Backbuffer | Overlay / Weapon Camera | 5 | 70,000 | pbrOverlay |
+| 727 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 728 | GlowFBO | GlowLayer Generation | 8 | 165,000 | glowMapGeneration |
+| 729 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 730 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 731 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 732 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 733 | Default Backbuffer | Main Scene (Color + Depth) | 47 | 939,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 734 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 735 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 736 | GlowFBO | GlowLayer Generation | 7 | 115,000 | glowMapGeneration |
+| 737 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 738 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 739 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 740 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 741 | Default Backbuffer | Main Scene (Color + Depth) | 47 | 816,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 742 | Default Backbuffer | Overlay / Weapon Camera | 3 | 35,000 | pbrOverlay |
+| 743 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 744 | GlowFBO | GlowLayer Generation | 6 | 90,000 | glowMapGeneration |
+| 745 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 746 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 747 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 748 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 749 | Default Backbuffer | Main Scene (Color + Depth) | 61 | 1,202,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 750 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 751 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 752 | GlowFBO | GlowLayer Generation | 6 | 120,000 | glowMapGeneration |
+| 753 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 754 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 755 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 756 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 49,152 | gpuUpdateParticles, gpuRenderParticles |
+| 757 | Default Backbuffer | Main Scene (Color + Depth) | 62 | 1,034,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 758 | Default Backbuffer | Overlay / Weapon Camera | 5 | 70,000 | pbrOverlay |
+| 759 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 760 | GlowFBO | GlowLayer Generation | 6 | 140,000 | glowMapGeneration |
+| 761 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 762 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 763 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 764 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 765 | Default Backbuffer | Main Scene (Color + Depth) | 65 | 1,228,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 766 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 767 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 768 | GlowFBO | GlowLayer Generation | 8 | 115,000 | glowMapGeneration |
+| 769 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 770 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 771 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 772 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 16,384 | gpuUpdateParticles, gpuRenderParticles |
+| 773 | Default Backbuffer | Main Scene (Color + Depth) | 47 | 777,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 774 | Default Backbuffer | Overlay / Weapon Camera | 4 | 45,000 | pbrOverlay |
+| 775 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 776 | GlowFBO | GlowLayer Generation | 5 | 135,000 | glowMapGeneration |
+| 777 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 778 | BlurFBO_B | Gaussian / Kernel Blur | 1 | 2 | kernelBlur |
+| 779 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 780 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 781 | Default Backbuffer | Main Scene (Color + Depth) | 66 | 1,391,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 782 | Default Backbuffer | Overlay / Weapon Camera | 4 | 45,000 | pbrOverlay |
+| 783 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 784 | GlowFBO | GlowLayer Generation | 8 | 185,000 | glowMapGeneration |
+| 785 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 786 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 787 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 788 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 789 | Default Backbuffer | Main Scene (Color + Depth) | 51 | 1,060,600 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 790 | Default Backbuffer | Overlay / Weapon Camera | 4 | 50,000 | pbrOverlay |
+| 791 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 792 | GlowFBO | GlowLayer Generation | 4 | 105,000 | glowMapGeneration |
+| 793 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 794 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 795 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 796 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 797 | Default Backbuffer | Main Scene (Color + Depth) | 68 | 1,242,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 798 | Default Backbuffer | Overlay / Weapon Camera | 5 | 65,000 | pbrOverlay |
+| 799 | Default Backbuffer | UI / 2D Canvas Layer | 1 | 2 | layerUI |
+| 800 | GlowFBO | GlowLayer Generation | 5 | 80,000 | glowMapGeneration |
+| 801 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 802 | BlurFBO_B | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 803 | VATFBO | Procedural / VAT Animation | 2 | 4 | proceduralVat |
+| 804 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 805 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,272,000 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 806 | Default Backbuffer | Overlay / Weapon Camera | 5 | 60,000 | pbrOverlay |
+| 807 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 808 | GlowFBO | GlowLayer Generation | 6 | 145,000 | glowMapGeneration |
+| 809 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 810 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 811 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 812 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 32,768 | gpuUpdateParticles, gpuRenderParticles |
+| 813 | Default Backbuffer | Main Scene (Color + Depth) | 52 | 950,200 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 814 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 815 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 816 | GlowFBO | GlowLayer Generation | 7 | 120,000 | glowMapGeneration |
+| 817 | BlurFBO_A | Gaussian / Kernel Blur | 2 | 4 | kernelBlur |
+| 818 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 819 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 820 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |
+| 821 | Default Backbuffer | Main Scene (Color + Depth) | 63 | 1,326,800 | pbrStandard, pbrVat, pbrAlpha, pbrOverlay |
+| 822 | Default Backbuffer | Overlay / Weapon Camera | 3 | 30,000 | pbrOverlay |
+| 823 | Default Backbuffer | UI / 2D Canvas Layer | 2 | 4 | layerUI |
+| 824 | GlowFBO | GlowLayer Generation | 6 | 130,000 | glowMapGeneration |
+| 825 | BlurFBO_A | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 826 | BlurFBO_B | Gaussian / Kernel Blur | 3 | 6 | kernelBlur |
+| 827 | VATFBO | Procedural / VAT Animation | 1 | 2 | proceduralVat |
+| 828 | ParticleFBO | Offscreen RenderTarget (ParticleFBO) | 2 | 65,536 | gpuUpdateParticles, gpuRenderParticles |

@@ -1,0 +1,38 @@
+# Textures Analysis (Total: 42, Memory: 874.3 MB)
+
+## Memory Categories
+
+| Category | Count | Total VRAM | Sample IDs |
+|---|---|---|---|
+| GPU Animation / VAT Data | 9 | **91.3 MB** | #24, #25, #26, #27, #32 |
+| Color / Material: 4K+ (>= 4096) | 6 | **597.3 MB** | #1, #42, #3, #2, #17 |
+| Color / Material: 2K (2048..4095) | 8 | **111.5 MB** | #41, #6, #5, #4, #16 |
+| Color / Material: 1K (1024..2047) | 7 | **47.9 MB** | #38, #36, #12, #8, #7 |
+| Color / Material: Small (< 1024) | 8 | **7.4 MB** | #13, #39, #15, #9, #11 |
+| Render Targets / Buffers | 4 | **18.8 MB** | #34, #33, #35, #37 |
+
+# Textures Detailed Breakdown
+
+| ID | Dimensions | Category | Internal Format | Compressed | Method | Memory | Draws | Uniforms |
+|---|---|---|---|---|---|---|---|---|
+| #1 | 8192x8192 | Color / Material | `RGBA` | No | Storage Size | **256.0 MB** | 384 | diffuseSampler, albedoSampler |
+| #42 | 8192x4096 | Color / Material | `RGBA` | No | Storage Size | **128.0 MB** | 401 | diffuseSampler, albedoSampler |
+| #3 | 4096x4096 | Color / Material | `RGBA` | No | Storage Size | **64.0 MB** | 418 | diffuseSampler, albedoSampler |
+| #2 | 4096x4096 | Color / Material | `RGBA` | No | Storage Size | **64.0 MB** | 352 | diffuseSampler, albedoSampler |
+| #24 | 2048x2048 | GPU Animation / VAT | `RGBA32F` | No | Storage Size | **64.0 MB** | 189 | vatSampler |
+| #17 | 4096x4096 | Color / Material | `RGBA` | No | Storage Size | **64.0 MB** | 338 | emissiveSampler |
+| #41 | 3840x2160 | Color / Material | `RGBA` | No | Storage Size | **31.6 MB** | 398 | diffuseSampler, albedoSampler, normalSampler |
+| #38 | 1024x1024 | Color / Material | `RGBA` | No | Storage Size | **24.0 MB** | 1 | skySampler |
+| #20 | 4096x4096 | Color / Material | `COMPRESSED_RGBA_ASTC_4x4_KHR` | Yes | Format Calc | **21.3 MB** | 377 | diffuseSampler, albedoSampler, normalSampler |
+| #25 | 1024x1024 | GPU Animation / VAT | `RGBA32F` | No | Storage Size | **16.0 MB** | 204 | vatSampler |
+| #6 | 2048x2048 | Color / Material | `RGBA` | No | Storage Size | **16.0 MB** | 320 | emissiveSampler |
+| #5 | 2048x2048 | Color / Material | `RGBA` | No | Storage Size | **16.0 MB** | 394 | diffuseSampler, albedoSampler |
+| #4 | 2048x2048 | Color / Material | `RGBA` | No | Storage Size | **16.0 MB** | 405 | diffuseSampler, albedoSampler |
+| #16 | 2048x2048 | Color / Material | `RGBA` | No | Storage Size | **16.0 MB** | 1 | diffuseSampler |
+| #26 | 1024x1024 | GPU Animation / VAT | `RGBA16F` | No | Storage Size | **8.0 MB** | 175 | vatSampler, boneSampler |
+| #34 | 1920x1080 | Render Target | `RGBA` | No | Storage Size | **7.9 MB** | 234 | blurSampler, kernelSampler |
+| #33 | 1920x1080 | Render Target | `RGBA` | No | Storage Size | **7.9 MB** | 218 | blurSampler, kernelSampler |
+| #36 | 1920x1080 | Color / Material | `DEPTH24_STENCIL8` | No | Storage Size | **7.9 MB** | 0 | — |
+| #40 | 2048x1000 | Color / Material | `RGBA` | No | Storage Size | **7.8 MB** | 370 | diffuseSampler, albedoSampler, normalSampler |
+| #12 | 1536x1024 | Color / Material | `RGBA` | No | Storage Size | **6.0 MB** | 363 | diffuseSampler, albedoSampler |
+

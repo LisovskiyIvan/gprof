@@ -1,0 +1,120 @@
+{
+  "metrics": [
+    {
+      "name": "Draw Calls",
+      "before": 7741.0,
+      "after": 7744.0,
+      "delta": 3.0,
+      "pct_change": 0.03875468285751195,
+      "unit": "calls"
+    },
+    {
+      "name": "Triangles",
+      "before": 134499630.0,
+      "after": 134893442.0,
+      "delta": 393812.0,
+      "pct_change": 0.29279783148845834,
+      "unit": "tris"
+    },
+    {
+      "name": "Points / Particles",
+      "before": 2215648.0,
+      "after": 2199264.0,
+      "delta": -16384.0,
+      "pct_change": -0.7394676410693395,
+      "unit": "points"
+    },
+    {
+      "name": "Texture Memory",
+      "before": 874.0,
+      "after": 874.0,
+      "delta": 0.0,
+      "pct_change": 0.0,
+      "unit": "MB"
+    },
+    {
+      "name": "Glow Total Draws",
+      "before": 628.0,
+      "after": 613.0,
+      "delta": -15.0,
+      "pct_change": -2.388535031847134,
+      "unit": "draws"
+    },
+    {
+      "name": "Glow Black Occluder Draws",
+      "before": 365.0,
+      "after": 372.0,
+      "delta": 7.0,
+      "pct_change": 1.9178082191780823,
+      "unit": "draws"
+    },
+    {
+      "name": "Glow Occluder Triangles",
+      "before": 7785000.0,
+      "after": 7910000.0,
+      "delta": 125000.0,
+      "pct_change": 1.605651894669236,
+      "unit": "tris"
+    },
+    {
+      "name": "Programs Used",
+      "before": 13.0,
+      "after": 13.0,
+      "delta": 0.0,
+      "pct_change": 0.0,
+      "unit": "programs"
+    },
+    {
+      "name": "Program Switches (useProgram)",
+      "before": 7742.0,
+      "after": 7745.0,
+      "delta": 3.0,
+      "pct_change": 0.03874967708602429,
+      "unit": "switches"
+    },
+    {
+      "name": "Redundant State Calls",
+      "before": 18351.0,
+      "after": 18099.0,
+      "delta": -252.0,
+      "pct_change": -1.373222167729279,
+      "unit": "calls"
+    },
+    {
+      "name": "32-Bit Index Mesh Draws",
+      "before": 2356.0,
+      "after": 2352.0,
+      "delta": -4.0,
+      "pct_change": -0.1697792869269949,
+      "unit": "draws"
+    },
+    {
+      "name": "Dynamic Texture Uploads (texImage2D)",
+      "before": 44.0,
+      "after": 44.0,
+      "delta": 0.0,
+      "pct_change": 0.0,
+      "unit": "uploads"
+    },
+    {
+      "name": "Dynamic Buffer Uploads (bufferSubData)",
+      "before": 194.0,
+      "after": 193.0,
+      "delta": -1.0,
+      "pct_change": -0.5154639175257731,
+      "unit": "uploads"
+    },
+    {
+      "name": "Duplicate Buffer Uploads",
+      "before": 190.0,
+      "after": 189.0,
+      "delta": -1.0,
+      "pct_change": -0.5263157894736842,
+      "unit": "uploads"
+    }
+  ],
+  "textures_added": 0,
+  "textures_removed": 0,
+  "vram_delta_bytes": 0,
+  "glow_triangles_saved": 0
+}

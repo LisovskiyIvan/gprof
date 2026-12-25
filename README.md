@@ -1,10 +1,10 @@
 # gprof
 
-Ultra-fast SpectorJS WebGL / WebGPU frame capture analyzer and profiler written in Rust.
+Ultra-fast SpectorJS WebGL / WebGPU frame capture analyzer and profiler, written in [Blood](https://blood-lang.dev).
 
-Parses massive SpectorJS `.json` captures (100–500+ MB) in **sub-100 milliseconds** and immediately surfaces actionable GPU performance bottlenecks, memory hogs, and redundant render states.
+Parses massive SpectorJS `.json` captures (100–500+ MB) in **sub-150 milliseconds** with a peak RSS several times lower than the previous Rust implementation, and immediately surfaces actionable GPU performance bottlenecks, memory hogs, and redundant render states.
 
-Accepts standard SpectorJS frame capture JSON files.
+Accepts standard SpectorJS frame capture JSON files, plain or gzip-compressed.
 
 ## Philosophy
 
@@ -23,13 +23,13 @@ Like [`chperf`](../chperf) (for Chrome traces) and [`hprof`](../hprof) (for V8 h
 9. **Shader Permutations & Cache Fragmentation:** Detects why PBR shader variants split (32-bit index buffers, ORM channel packing divergence, alpha test cutoffs, UV channels).
 10. **Render Pass Pipeline:** Reconstructs the exact sequence of FBOs and passes (VAT animation, Glow, Blur, Main Color, Weapon Overlay).
 11. **A/B Comparison (Diff Mode):** Compares two captures (e.g. before and after optimization) with metric deltas.
-12. **Transparent Gzip Support:** Automatically reads `.json.gz` files on the fly without manual decompression.
+12. **Transparent Gzip Support:** Streams `.json.gz` files on the fly without manual decompression and without buffering the whole member.
 13. **Babylon.js Performance Linter (`gprof lint`):** 10 automated lint rules (GlowLayer whitelist mode, thin instancing, KTX2 transcoding, ping-pong shader sorting, 32-bit index buffers, dynamic buffer dirty checks) with copy-paste TypeScript code fixes.
 14. **Material & Shader Sorting Audit (`gprof sorting`):** Detects ping-pong shader switches (A -> B -> A), counts redundant program binds, calculates pass efficiency score, and warns when opaque meshes render after blended meshes (broken Early-Z rejection).
 15. **Texture Compression & NPOT Audit (`gprof compression`):** Calculates exact VRAM savings when transcoding uncompressed RGBA8 textures to KTX2 (ASTC 4x4 / BC7, -75%) or half-float VAT (-50%), and lists non-power-of-two (NPOT) textures.
 16. **Render Target (FBO) Footprint (`gprof fbos`):** Calculates offscreen render target VRAM allocations and flags post-processing passes running at 100% viewport resolution that can be downscaled to 0.5x.
-17. **Interactive Standalone HTML Dashboard (`--html report.html`):** Fully offline, single-file HTML report with zero external CDN dependencies, KPI metrics cards, interactive tabs, searchable tables, and syntax-highlighted code recommendations.
-18. **Mimalloc Global Allocator:** Built-in high-performance memory allocator for fast multi-threaded allocations and minimal parsing overhead.
+17. **Interactive Standalone HTML Dashboard (`gprof html`):** Fully offline, single-file HTML report with zero external CDN dependencies, KPI metrics cards, interactive tabs, searchable tables, and syntax-highlighted code recommendations.
+18. **Bounded Streaming Parser:** The capture is read through a fixed-size window (8 MB), so peak RSS stays at window + parsed model instead of whole-file + parsed model.
 19. **Uniforms Overhead & Redundancy Audit (`gprof uniforms`):** Audits all `gl.uniform*` calls for duplicate payloads, catches CPU bandwidth waste (e.g. 217 duplicate `uniformMatrix4fv` calls from `Engine.setMatrices`), and reports uniform density per draw.
 20. **Screen-Space Overdraw & Fillrate Analysis (`gprof overdraw`):** Estimates frame-wide fillrate multiplier and total shaded pixel load (e.g. 8.0x overdraw), highlights full-screen post-processing quads, alpha-blended particle volume, and Early-Z invalidation.
 21. **Scene Tree & Mesh Hierarchy Reconstruction (`gprof tree` / `gprof scene`):** Clusters abstract draw calls into logical 3D objects (VAT Animated Characters, Hero Meshes, Environment Props, Particle Emitters) with world positions, submesh counts, and cross-pass tracking.
@@ -37,120 +37,137 @@ Like [`chperf`](../chperf) (for Chrome traces) and [`hprof`](../hprof) (for V8 h
 ## Build & Install
 
 ```bash
-cargo build --release
+blood build . -o ./gprof-blood
 ```
 
-Binary is placed at `target/release/gprof`.
-
-Install globally:
-```bash
-cargo install --path crates/gprof-cli
-```
+Requires a Blood toolchain (project developed against v0.0.22). The binary has no external dependencies: gzip is handled by `std.compress.gzip`.
 
 ## Quick Start
 
 ```bash
 # Full executive report (Markdown output to stdout)
-gprof capture.json
+./gprof-blood capture.json
 
 # Generate standalone interactive HTML dashboard
-gprof capture.json --html report.html
+./gprof-blood html capture.json -o report.html
 
 # Supports compressed captures directly
-gprof capture.json.gz
+./gprof-blood capture.json.gz
 
 # Compare two captures (before vs after optimization)
-gprof before.json --compare after.json
-gprof compare before.json after.json
+./gprof-blood before.json --compare after.json
+./gprof-blood compare before.json after.json
 
 # Export to file
-gprof capture.json --export=report.md
+./gprof-blood capture.json --export=report.md
 
 # Output machine-readable JSON
-gprof capture.json --json
+./gprof-blood capture.json --json
 ```
 
 ## Targeted Inspection Views
 
 ```bash
 # Babylon.js Performance Linter & TypeScript code fixes
-gprof capture.json --lint
-gprof lint capture.json
+./gprof-blood capture.json --lint
+./gprof-blood lint capture.json
 
 # Uniforms overhead & duplicate updates audit
-gprof capture.json --uniforms
-gprof uniforms capture.json
+./gprof-blood capture.json --uniforms
+./gprof-blood uniforms capture.json
 
 # Screen-space overdraw factor & fillrate pressure
-gprof capture.json --overdraw
-gprof overdraw capture.json
+./gprof-blood capture.json --overdraw
+./gprof-blood overdraw capture.json
 
 # Scene Tree & Mesh Hierarchy Reconstruction
-gprof capture.json --tree
-gprof tree capture.json
-gprof scene capture.json
+./gprof-blood capture.json --tree
+./gprof-blood tree capture.json
+./gprof-blood scene capture.json
 
 # Material & shader sorting efficiency & ping-pong switches
-gprof capture.json --sorting
-gprof sorting capture.json
+./gprof-blood capture.json --sorting
+./gprof-blood sorting capture.json
 
 # Texture compression (KTX2 / ASTC / BC7) & NPOT audit
-gprof capture.json --compression
-gprof compression capture.json
+./gprof-blood capture.json --compression
+./gprof-blood compression capture.json
 
 # Render Targets (FBO) VRAM footprint & oversized viewports
-gprof capture.json --fbos
-gprof fbos capture.json
+./gprof-blood capture.json --fbos
+./gprof-blood fbos capture.json
 
 # Instancing & batching candidates (potential saved draw calls)
-gprof capture.json --instancing
-gprof instancing capture.json
+./gprof-blood capture.json --instancing
+./gprof-blood instancing capture.json
 
 # WebGL state thrashing & redundancy audit (depthMask, blend, depthTest)
-gprof capture.json --states
-gprof states capture.json
+./gprof-blood capture.json --states
+./gprof-blood states capture.json
 
 # Geometry buffers, dynamic uploads (bufferSubData) & 32-bit index meshes
-gprof capture.json --buffers
-gprof buffers capture.json
+./gprof-blood capture.json --buffers
+./gprof-blood buffers capture.json
 
 # GlowLayer & occluder waste audit
-gprof capture.json --glow
-gprof glow capture.json
+./gprof-blood capture.json --glow
+./gprof-blood glow capture.json
 
 # Texture memory breakdown & warnings
-gprof capture.json --textures --top 20
-gprof textures capture.json
+./gprof-blood capture.json --textures --top 20
+./gprof-blood textures capture.json
 
 # Heaviest draw calls by triangle count
-gprof capture.json --draws --top 15
-gprof draws capture.json
+./gprof-blood capture.json --draws --top 15
+./gprof-blood draws capture.json
 
 # Shaders & PBR variant diffs
-gprof capture.json --shaders
-gprof shaders capture.json
+./gprof-blood capture.json --shaders
+./gprof-blood shaders capture.json
 
 # GPU particle systems (Transform Feedback)
-gprof capture.json --particles
-gprof particles capture.json
+./gprof-blood capture.json --particles
+./gprof-blood particles capture.json
 
 # Per-frame dynamic uploads (texImage2D stack traces)
-gprof capture.json --uploads
-gprof uploads capture.json
+./gprof-blood capture.json --uploads
+./gprof-blood uploads capture.json
 
 # Render passes sequence
-gprof capture.json --passes
-gprof passes capture.json
+./gprof-blood capture.json --passes
+./gprof-blood passes capture.json
 ```
 
 ## Architecture
 
-- **`crates/gprof-core`**: Core library. High-performance JSON parser via memory-mapped I/O (`memmap2`) with transparent gzip decompression (`flate2`), WebGL state machine reconstruction, and domain-specific analysis passes (`compression`, `fbo`, `sorting`, `lint`, `html`).
-- **`crates/gprof-cli`**: CLI binary (`gprof`) built with `clap`, `mimalloc` global allocator, markdown report generation, and formatting.
+- **`src/parser.blood`, `src/reader.blood`**: streaming reader with a bounded byte window, identical for `.json` and `.json.gz`.
+- **`src/parser/commands.blood`**: WebGL command state machine. Commands are parsed with a single raw byte pass (streaming fast path, span path for arbitrary field order, Cursor path as fallback).
+- **`src/parser/texwalk.blood`, `src/parser/textures.blood`**: texture discovery in one raw pass, VRAM compilation and categorization.
+- **`src/analysis/*`**: analysis passes (`textures`, `glow`, `draws`, `passes`, `shaders`, `particles`, `uploads`, `instancing`, `states`, `buffers`, `lint`, `sorting`, `compression`, `fbo`, `uniforms`, `overdraw`, `scene_tree`, `compare`).
+- **`src/report/*`, `src/print.blood`, `src/html/*`**: Markdown report, section printers and the standalone HTML dashboard.
+- **`src/cli.blood`, `src/main.blood`**: clap-compatible help and error texts, argument parsing, dispatch.
+- **`src/hash_order.blood`**: exact emulation of `FxHashMap`/`FxHashSet` iteration order (rustc-hash 2.1.3 + hashbrown 0.17.1), including capacity growth on duplicate insert attempts, so ties in sorted output match the original Rust implementation.
+
+## Output parity and verification
+
+The Blood implementation is byte-for-byte compatible with the previous Rust implementation: same Markdown reports, same JSON, same HTML, same exit codes, same clap error texts.
+
+Reference outputs from the Rust build are kept in `baseline/`, and `fixtures/` plus `.spike/edge/` hold the synthetic and edge-case captures. To check the current binary (24 cases: every subcommand, plain and gzip input, HTML report, `--json` with timing fields ignored):
+
+```bash
+python3 tools/baseline_check.py --blood ./gprof-blood
+```
+
+`tools/parity.py` and `tools/cli_parity.py` compare two binaries directly (`--rust <path> --blood <path>`), for anyone who still has a Rust reference build; the Rust sources were removed from the tree and live only in git history.
 
 ## Benchmark
 
-On a **160 MB** SpectorJS capture (2,092 commands, 262 draw calls, 191 textures, 43 shader programs):
-- **Parse time:** ~75 ms
-- **Analysis time:** < 2 ms
-- **Total time:** < 80 ms
+Measured against the previous Rust implementation (`target/release/gprof`, mimalloc, mmap + serde_json), same machine, interleaved runs:
+
+| capture | Blood | Rust | RSS Blood | RSS Rust |
+|---|---|---|---|---|
+| synthetic, 107 MB, 120k commands | 331 ms | 420 ms | 42.6 MB | 135.2 MB |
+| real SpectorJS capture, 48 MB | 144 ms | 170 ms | 28.4 MB | 63.5 MB |
+| same capture as `.json.gz` | 206 ms | 254 ms | 26.9 MB | 63.7 MB |
+
+Absolute numbers depend on CPU frequency; the ratios were stable across sessions (Blood 15–20% faster, RSS 2.2–3.2x lower).

@@ -1,0 +1,26 @@
+# Shaders & Program Permutations
+
+- Total WebGL Programs: **13**
+- `useProgram` calls: **7742** (redundant: 2458)
+- PBR Shader Variants in single frame: **7**
+- Common PBR Defines count: **2**
+
+## Why PBR Shaders Diverged:
+
+- ⚠️  32-bit vs 16-bit Index Buffers: meshes with >65k indices trigger VERTEX_PULLING_INDEX_BUFFER_32BITS variant.
+- ⚠️  Inconsistent ORM Packing: some materials store Roughness in Alpha, others in Green.
+- ⚠️  Alpha Test Threshold Divergence: materials have different ALPHATESTVALUE (e.g. 0.4 vs 0.05).
+- ⚠️  UV Channel Mismatch: some meshes use UV channel 0, others UV channel 1 or UV2.
+- ⚠️  Skeletal / VAT Animation: animated meshes compile with GPU_VAT_PALETTE / BONETEXTURE while static meshes do not.
+
+## PBR Variants by Draw Count:
+
+| Program ID | Draws | Unique Defines vs Common Baseline |
+|---|---|---|
+| #6 | 2146 | `#define ROUGHNESSSTOREINMETALMAPGREEN` |
+| #11 | 847 | `#define UV2` |
+| #7 | 762 | `#define VERTEX_PULLING_INDEX_BUFFER_32BITS` |
+| #8 | 672 | `#define ROUGHNESSSTOREINMETALMAPALPHA` |
+| #9 | 586 | `#define ALPHATESTVALUE 0.4` |
+| #10 | 579 | `#define GPU_VAT_PALETTE` |
+| #13 | 544 | `#define ALPHATESTVALUE 0.05` |

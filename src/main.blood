@@ -1,0 +1,880 @@
+namespace gprof
+
+// CLI entry: argument parsing, dispatch and output, mirroring `crates/gprof-cli/src/main.rs`.
+
+priv struct Cli {
+    capture: str = ""
+    compare: str = ""
+    sub: str = ""
+    sub_capture: str = ""
+    sub_capture2: str = ""
+    sub_output: str = ""
+    textures: bool = false
+    glow: bool = false
+    draws: bool = false
+    passes: bool = false
+    shaders: bool = false
+    particles: bool = false
+    uploads: bool = false
+    instancing: bool = false
+    states: bool = false
+    buffers: bool = false
+    lint: bool = false
+    sorting: bool = false
+    compression: bool = false
+    fbos: bool = false
+    uniforms: bool = false
+    overdraw: bool = false
+    tree: bool = false
+    html: str = ""
+    filter: str = ""
+    has_filter: bool = false
+    fbo: str = ""
+    has_fbo: bool = false
+    export: str = ""
+    has_export: bool = false
+    json: bool = false
+    top: u64 = 20
+    done: bool = false
+    exit_code: u8 = 0
+    out_msg: str = ""
+    err_msg: str = ""
+}
+
+// Mirrors `JsonReport` in `crates/gprof-cli/src/main.rs`.
+@derive(std.Json)
+priv struct JsonReport {
+    pub parse_time_ms: f64 = 0.0
+    pub analyze_time_ms: f64 = 0.0
+    pub summary: gprof.model.FrameCaptureSummary
+    pub analysis: gprof.analysis.ComprehensiveAnalysis
+}
+
+priv fn canon_sub(a: str) -> str {
+    if a == "scene" { "tree" } else { a.clone() }
+}
+
+// Byte offset of `=` in `a`, or `a.len()` when there is none.
+priv fn eq_at(a: str) -> u64 {
+    std.text.find_byte_in(a, 0, a.len(), 61)
+}
+
+priv fn is_known_long(cmd: str, name: str) -> bool {
+    if name == "--filter" || name == "--fbo" || name == "--export" || name == "--json"
+        || name == "--top" || name == "--help" {
+        return true
+    }
+    if cmd == "top" {
+        return is_bool_flag(name) || name == "--compare" || name == "--html"
+            || name == "--scene" || name == "--version"
+    }
+    if cmd == "html" || cmd == "export" {
+        return name == "--output"
+    }
+    false
+}
+
+priv fn short_canon(cmd: str, c: u8) -> str {
+    if c == 104 { return "--help" }
+    if c == 101 { return "--export" }
+    if cmd == "top" {
+        if c == 116 { return "--textures" }
+        if c == 103 { return "--glow" }
+        if c == 100 { return "--draws" }
+        if c == 112 { return "--passes" }
+        if c == 115 { return "--shaders" }
+        if c == 105 { return "--instancing" }
+        if c == 99 { return "--compare" }
+        if c == 86 { return "--version" }
+        return ""
+    }
+    if cmd == "html" || cmd == "export" {
+        if c == 111 { return "--output" }
+    }
+    ""
+}
+
+priv fn is_bool_flag(name: str) -> bool {
+    name == "--textures" || name == "--glow" || name == "--draws" || name == "--passes"
+        || name == "--shaders" || name == "--particles" || name == "--uploads"
+        || name == "--instancing" || name == "--states" || name == "--buffers"
+        || name == "--lint" || name == "--sorting" || name == "--compression"
+        || name == "--fbos" || name == "--uniforms" || name == "--overdraw"
+        || name == "--tree" || name == "--json"
+}
+
+priv fn is_req_value(name: str) -> bool {
+    name == "--compare" || name == "--html" || name == "--filter" || name == "--fbo"
+        || name == "--top" || name == "--output"
+}
+
+priv fn rejects_empty(name: str) -> bool {
+    name == "--compare" || name == "--html" || name == "--output"
+}
+
+priv fn used_prefix(base: str, used: [str]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(base)
+    let i: u64 = 0
+    while i < used.len() {
+        out.push_str(" ")
+        out.push_str(used[i].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn used_ctx(base: str, used: [str], required: bool) -> str {
+    let out = used_prefix(base, used)
+    if required { out.push_str(" required") }
+    out.to_str() ?? ""
+}
+
+priv fn used_ctx_add(base: str, used: [str], extra: str) -> str {
+    let out = used_prefix(base, used)
+    out.push_str(" ")
+    out.push_str(extra)
+    out.to_str() ?? ""
+}
+
+priv struct TopParse {
+    ok: bool = false
+    value: u64 = 0
+    detail: str = ""
+}
+
+priv fn parse_top_int(v: str) -> TopParse {
+    if v.len() == 0 {
+        return TopParse { ok: false, value: 0, detail: "cannot parse integer from empty string" }
+    }
+    let start: u64 = 0
+    if std.text.byte(v, 0) == 43 { start = 1 }
+    if start >= v.len() {
+        return TopParse { ok: false, value: 0, detail: "invalid digit found in string" }
+    }
+    let acc: u64 = 0
+    let i: u64 = start
+    while i < v.len() {
+        let c = std.text.byte(v, i)
+        if c < 48 || c > 57 {
+            return TopParse { ok: false, value: 0, detail: "invalid digit found in string" }
+        }
+        let d = c.to_u64() - 48
+        if acc > 1844674407370955161 || (acc == 1844674407370955161 && d > 5) {
+            return TopParse { ok: false, value: 0, detail: "number too large to fit in target type" }
+        }
+        acc = acc * 10 + d
+        i += 1
+    }
+    TopParse { ok: true, value: acc, detail: "" }
+}
+
+priv struct Lookup {
+    ok: bool = false
+    value: str = ""
+    step: u64 = 1
+    err_msg: str = ""
+}
+
+priv fn lookup_required_value(base: str, canon: str, args: [str], i: u64, used: [str]) -> Lookup {
+    if i + 1 >= args.len() {
+        return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+    }
+    let nxt = args[i + 1].clone()
+    if nxt == "--" {
+        return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+    }
+    if nxt.starts_with("--") {
+        let at2 = eq_at(nxt)
+        let n2 = if at2 < nxt.len() { nxt[0..at2].clone() } else { nxt.clone() }
+        if is_known_long(base, n2) {
+            return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+        }
+        return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_unknown_flag(used_ctx(base, used, false), n2) }
+    }
+    if nxt == "-" {
+        return Lookup { ok: true, value: nxt, step: 2, err_msg: "" }
+    }
+    if nxt.starts_with("-") {
+        let c = std.text.byte(nxt, 1)
+        if short_canon(base, c) != "" {
+            return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+        }
+        let part = nxt[1..2].clone()
+        let show = "-${part}"
+        return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_unexpected_arg(show, gprof.cli.usage_for(base), gprof.cli.trailing_value_tip(show)) }
+    }
+    Lookup { ok: true, value: nxt, step: 2, err_msg: "" }
+}
+
+priv fn seen_has(seen: [str], canon: str) -> bool {
+    let si: u64 = 0
+    while si < seen.len() {
+        if seen[si] == canon { return true }
+        si += 1
+    }
+    false
+}
+
+priv fn next_is_value(args: [str], i: u64) -> Option<str> {
+    if i + 1 < args.len() {
+        let nxt = args[i + 1].clone()
+        if nxt == "-" || !nxt.starts_with("-") {
+            return .Some(nxt)
+        }
+    }
+    .None
+}
+
+priv fn short_rest(a: str, idx: u64) -> str {
+    if idx + 1 < a.len() { a[idx + 1..a.len()].clone() } else { "" }
+}
+
+priv fn split_short_rest(rest: str) -> str {
+    if rest.len() == 0 { return "" }
+    if rest.starts_with("=") { rest[1..rest.len()].clone() } else { rest.clone() }
+}
+
+priv fn acquire_long_value(canon: str, value: str, has_eq: bool, args: [str], i: u64, base: str, used: [str]) -> Lookup {
+    if has_eq {
+        if value == "" && rejects_empty(canon) {
+            return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+        }
+        return Lookup { ok: true, value: value.clone(), step: 1, err_msg: "" }
+    }
+    lookup_required_value(base, canon, args, i, used)
+}
+
+priv fn acquire_short_value(a: str, idx: u64, canon: str, args: [str], i: u64, base: str, used: [str]) -> Lookup {
+    let rest = short_rest(a, idx)
+    if rest.len() > 0 {
+        let v = split_short_rest(rest)
+        if v == "" && rejects_empty(canon) {
+            return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+        }
+        return Lookup { ok: true, value: v, step: 1, err_msg: "" }
+    }
+    let lk = lookup_required_value(base, canon, args, i, used)
+    if !lk.ok { return lk }
+    if lk.value == "" && rejects_empty(canon) {
+        return Lookup { ok: false, value: "", step: 1, err_msg: gprof.cli.err_value_required(canon) }
+    }
+    lk
+}
+
+priv struct ArgParser {
+    cli: Cli = Cli {}
+    base: str = "top"
+    used: Vec<str> = Vec.new<str>()
+    seen: Vec<str> = Vec.new<str>()
+    has_capture: bool = false
+    has_sub_capture: bool = false
+    has_before: bool = false
+    has_after: bool = false
+    pos_only: bool = false
+}
+
+priv fn ArgParser.fail_err(mut p: ArgParser, code: u8, msg: str) {
+    p.cli.done = true
+    p.cli.exit_code = code
+    p.cli.err_msg = msg.clone()
+}
+
+priv fn ArgParser.finish_ok(mut p: ArgParser, msg: str) {
+    p.cli.done = true
+    p.cli.exit_code = 0
+    p.cli.out_msg = msg.clone()
+}
+
+priv fn ArgParser.show_help(mut p: ArgParser, long: bool) {
+    p.cli.done = true
+    p.cli.exit_code = 0
+    if p.base == "top" {
+        if long {
+            p.cli.out_msg = gprof.cli.long_help()
+        } else {
+            p.cli.out_msg = gprof.cli.short_help()
+        }
+    } else {
+        p.cli.out_msg = gprof.cli.sub_help(p.base)
+    }
+}
+
+priv fn ArgParser.show_version(mut p: ArgParser) {
+    p.cli.done = true
+    p.cli.exit_code = 0
+    p.cli.out_msg = gprof.cli.version()
+}
+
+priv fn ArgParser.check_common(mut p: ArgParser, canon: str, long: bool) -> bool {
+    if canon == "--help" {
+        p.show_help(long)
+        return true
+    }
+    if canon == "--version" {
+        p.show_version()
+        return true
+    }
+    if seen_has(p.seen.view_of(), canon) {
+        p.fail_err(2, gprof.cli.err_multiple(canon, gprof.cli.usage_for(p.base)))
+        return true
+    }
+    false
+}
+
+priv fn ArgParser.remember(mut p: ArgParser, canon: str) {
+    p.seen.push(canon.clone())
+    p.used.push(canon.clone())
+}
+
+priv fn ArgParser.set_export(mut p: ArgParser, canon: str, v: str) {
+    p.cli.has_export = true
+    p.cli.export = v.clone()
+    p.remember(canon)
+}
+
+priv fn ArgParser.set_bool_flag(mut p: ArgParser, canon: str) {
+    if canon == "--textures" { p.cli.textures = true }
+    else if canon == "--glow" { p.cli.glow = true }
+    else if canon == "--draws" { p.cli.draws = true }
+    else if canon == "--passes" { p.cli.passes = true }
+    else if canon == "--shaders" { p.cli.shaders = true }
+    else if canon == "--particles" { p.cli.particles = true }
+    else if canon == "--uploads" { p.cli.uploads = true }
+    else if canon == "--instancing" { p.cli.instancing = true }
+    else if canon == "--states" { p.cli.states = true }
+    else if canon == "--buffers" { p.cli.buffers = true }
+    else if canon == "--lint" { p.cli.lint = true }
+    else if canon == "--sorting" { p.cli.sorting = true }
+    else if canon == "--compression" { p.cli.compression = true }
+    else if canon == "--fbos" { p.cli.fbos = true }
+    else if canon == "--uniforms" { p.cli.uniforms = true }
+    else if canon == "--overdraw" { p.cli.overdraw = true }
+    else if canon == "--tree" { p.cli.tree = true }
+    else if canon == "--json" { p.cli.json = true }
+}
+
+priv fn ArgParser.assign_long_value(mut p: ArgParser, canon: str, v: str) -> bool {
+    if canon == "--top" {
+        let tp = parse_top_int(v)
+        if !tp.ok {
+            p.fail_err(2, gprof.cli.err_invalid_value(v, canon, tp.detail))
+            return false
+        }
+        p.cli.top = tp.value
+    } else if canon == "--compare" {
+        p.cli.compare = v.clone()
+    } else if canon == "--html" {
+        p.cli.html = v.clone()
+    } else if canon == "--filter" {
+        p.cli.filter = v.clone()
+        p.cli.has_filter = true
+    } else if canon == "--fbo" {
+        p.cli.fbo = v.clone()
+        p.cli.has_fbo = true
+    } else if canon == "--output" {
+        p.cli.sub_output = v.clone()
+    }
+    true
+}
+
+priv fn ArgParser.assign_short_value(mut p: ArgParser, canon: str, v: str) {
+    if canon == "--compare" {
+        p.cli.compare = v.clone()
+    } else if canon == "--output" {
+        p.cli.sub_output = v.clone()
+    }
+}
+
+priv fn ArgParser.handle_help_command(mut p: ArgParser, args: [str], i: u64) {
+    let j = i + 1
+    if j >= args.len() {
+        p.finish_ok(gprof.cli.help_cmd_help())
+        return
+    }
+    let first = args[j].clone()
+    if !gprof.cli.is_subcommand(first) {
+        p.fail_err(2, gprof.cli.err_unrecognized_subcommand(first))
+        return
+    }
+    let resolved = canon_sub(first)
+    if j + 1 >= args.len() {
+        p.finish_ok(gprof.cli.sub_help(resolved))
+        return
+    }
+    let extra = args[j + 1].clone()
+    if resolved == "help" {
+        p.fail_err(2, gprof.cli.err_unrecognized_subcommand_no_footer(extra, gprof.cli.usage_for("help")))
+    } else {
+        p.fail_err(2, gprof.cli.err_unrecognized_subcommand_usage(extra, gprof.cli.usage_for(resolved)))
+    }
+}
+
+priv fn ArgParser.handle_positional(mut p: ArgParser, a: str, args: [str], i: u64) {
+    if p.base == "top" {
+        if !p.pos_only && gprof.cli.is_subcommand(a) {
+            if a == "help" {
+                p.handle_help_command(args, i)
+                return
+            }
+            p.base = canon_sub(a)
+            p.cli.sub = p.base.clone()
+            p.used = Vec.new<str>()
+            p.seen = Vec.new<str>()
+            return
+        }
+        if !p.has_capture {
+            p.cli.capture = a.clone()
+            p.has_capture = true
+        } else {
+            p.fail_err(2, gprof.cli.err_unexpected_arg(a, gprof.cli.usage_for("top"), ""))
+        }
+    } else if p.base == "compare" {
+        if !p.has_before {
+            p.cli.sub_capture = a.clone()
+            p.has_before = true
+        } else if !p.has_after {
+            p.cli.sub_capture2 = a.clone()
+            p.has_after = true
+        } else {
+            p.fail_err(2, gprof.cli.err_unexpected_arg(a, gprof.cli.usage_for("compare"), ""))
+        }
+    } else {
+        if !p.has_sub_capture {
+            p.cli.sub_capture = a.clone()
+            p.has_sub_capture = true
+        } else {
+            p.fail_err(2, gprof.cli.err_unexpected_arg(a, gprof.cli.usage_for(p.base), ""))
+        }
+    }
+}
+
+priv fn ArgParser.handle_long(mut p: ArgParser, a: str, args: [str], i: u64) -> u64 {
+    let at = eq_at(a)
+    let has_eq = at < a.len()
+    let name = if has_eq { a[0..at].clone() } else { a.clone() }
+    let value = if has_eq { a[at + 1..a.len()].clone() } else { "" }
+    if !is_known_long(p.base, name) {
+        p.fail_err(2, gprof.cli.err_unknown_flag(used_ctx(p.base, p.used.view_of(), false), name))
+        return 1
+    }
+    let canon = if name == "--scene" { "--tree" } else { name.clone() }
+    if p.check_common(canon, true) { return 1 }
+    if is_bool_flag(canon) {
+        if has_eq {
+            p.fail_err(2, gprof.cli.err_unexpected_value(value, canon, gprof.cli.usage_for(used_ctx_add(p.base, p.used.view_of(), canon))))
+            return 1
+        }
+        p.set_bool_flag(canon)
+        p.remember(canon)
+        return 1
+    }
+    if is_req_value(canon) {
+        let lk = acquire_long_value(canon, value, has_eq, args, i, p.base, p.used.view_of())
+        if !lk.ok {
+            p.fail_err(2, lk.err_msg)
+            return 1
+        }
+        if !p.assign_long_value(canon, lk.value) {
+            return 1
+        }
+        p.remember(canon)
+        return lk.step
+    }
+    if canon == "--export" {
+        let v = "-"
+        let step: u64 = 1
+        if has_eq {
+            v = value.clone()
+        } else if next_is_value(args, i) is .Some(nxt) {
+            v = nxt
+            step = 2
+        }
+        p.set_export(canon, v)
+        return step
+    }
+    1
+}
+
+priv fn ArgParser.handle_short(mut p: ArgParser, a: str, args: [str], i: u64) -> u64 {
+    let step: u64 = 1
+    let idx: u64 = 1
+    while idx < a.len() {
+        let c = std.text.byte(a, idx)
+        let canon = short_canon(p.base, c)
+        if canon == "" {
+            let part = a[idx..idx + 1].clone()
+            let show = "-${part}"
+            p.fail_err(2, gprof.cli.err_unexpected_arg(show, gprof.cli.usage_for(p.base), gprof.cli.trailing_value_tip(show)))
+            return 1
+        }
+        if p.check_common(canon, false) { return 1 }
+        if is_bool_flag(canon) {
+            if canon == "--json" { p.cli.json = true }
+            p.remember(canon)
+            idx += 1
+            continue
+        }
+        if is_req_value(canon) {
+            let lk = acquire_short_value(a, idx, canon, args, i, p.base, p.used.view_of())
+            if !lk.ok {
+                p.fail_err(2, lk.err_msg)
+                return 1
+            }
+            p.assign_short_value(canon, lk.value)
+            p.remember(canon)
+            step = lk.step
+            break
+        }
+        if canon == "--export" {
+            let rest = short_rest(a, idx)
+            let v = "-"
+            if rest.len() > 0 {
+                v = split_short_rest(rest)
+            } else if next_is_value(args, i) is .Some(nxt) {
+                v = nxt
+                step = 2
+            }
+            p.set_export(canon, v)
+            break
+        }
+        idx += 1
+    }
+    step
+}
+
+priv fn ArgParser.finish_validation(mut p: ArgParser) {
+    if p.base == "compare" {
+        if !p.has_before || !p.has_after {
+            let missing = if !p.has_before { "<BEFORE> <AFTER>" } else { "<AFTER>" }
+            p.fail_err(2, gprof.cli.err_missing_required(missing, gprof.cli.usage_for(used_ctx(p.base, p.used.view_of(), true))))
+        }
+    } else if p.base != "top" {
+        if !p.has_sub_capture {
+            p.fail_err(2, gprof.cli.err_missing_required("<CAPTURE>", gprof.cli.usage_for(used_ctx(p.base, p.used.view_of(), true))))
+        }
+    }
+}
+
+priv fn parse_args(args: Vec<str>) -> Cli {
+    let p = ArgParser {}
+    let argv = args.view_of()
+    let i: u64 = 0
+    while i < argv.len() {
+        let a = argv[i].clone()
+        if p.pos_only || a == "-" || !a.starts_with("-") {
+            p.handle_positional(a, argv, i)
+            if p.cli.done { return p.cli }
+            i += 1
+            continue
+        }
+        if a == "--" {
+            p.pos_only = true
+            i += 1
+            continue
+        }
+        let step: u64 = 1
+        if a.starts_with("--") {
+            step = p.handle_long(a, argv, i)
+        } else {
+            step = p.handle_short(a, argv, i)
+        }
+        if p.cli.done { return p.cli }
+        i += step
+    }
+    p.finish_validation()
+    p.cli
+}
+
+priv fn out(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(text))?
+}
+
+priv fn err_out(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))?
+}
+
+priv fn uniform_matches(names: Vec<str>, pat: str) -> bool {
+    for n in names {
+        if std.text.lower(n).contains(pat) { return true }
+    }
+    false
+}
+
+priv fn write_export_file(path: str, content: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    try {
+        std.sys.write_text(path, content)?
+        std.sys.Stdio.eprintln("Saved Markdown report to $path")
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Failed to write report to $path")
+    }
+}
+
+priv fn run_compare(before_path: str, after_path: str, cli: Cli) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.compress.gzip.Error, std.json.Bad, gprof.parser.ParseError } {
+    if before_path == "" || !std.sys.Fs.exists(before_path)? {
+        err_out(gprof.cli.err_before_file_not_found(before_path))?
+        return 1
+    }
+    if after_path == "" || !std.sys.Fs.exists(after_path)? {
+        err_out(gprof.cli.err_after_file_not_found(after_path))?
+        return 1
+    }
+    let before = gprof.parser.parse_file(before_path)?
+    let after = gprof.parser.parse_file(after_path)?
+    let comp = gprof.analysis.compare.compare_captures(before, after)
+    if cli.json {
+        out(std.json.encode_pretty(comp))?
+        out("\n")?
+        return 0
+    }
+    out(gprof.analysis.compare.format_compare_markdown(before, after, comp))?
+    0
+}
+
+priv fn emit_done(cli: Cli) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if cli.out_msg != "" {
+        out(cli.out_msg.clone())?
+    }
+    if cli.err_msg != "" {
+        err_out(cli.err_msg.clone())?
+    }
+    cli.exit_code
+}
+
+priv fn apply_filters(mut capture: gprof.model.ParsedCapture, cli: Cli) {
+    if cli.has_filter {
+        let pat = std.text.lower(cli.filter)
+        capture.textures.retain { t => std.text.lower(t.format_name).contains(pat) || uniform_matches(t.uniform_names, pat) }
+        capture.draws.retain { d => std.text.lower(d.shader_name).contains(pat) || std.text.lower(d.text).contains(pat) }
+        capture.programs.retain { p => std.text.lower(p.shader_name).contains(pat) }
+    }
+    if cli.has_fbo {
+        let fbo_lower = std.text.lower(cli.fbo)
+        capture.draws.retain { d => std.text.lower(d.fbo_name).contains(fbo_lower) }
+        capture.passes.retain { p => std.text.lower(p.fbo_name).contains(fbo_lower) }
+    }
+}
+
+priv fn print_timing(t0: u64, t1: u64, t2: u64, t3: u64) needs { std.sys.Stdio } {
+    let parse_ms = (t1 - t0).to_f64() / 1000000.0
+    let analyze_ms = (t3 - t2).to_f64() / 1000000.0
+    let total_ms = parse_ms + analyze_ms
+    std.sys.Stdio.eprintln("\n⚡ Analyzed in ${std.text.fmt_f64_fixed_ties_even(total_ms, 1)}ms (parse: ${std.text.fmt_f64_fixed_ties_even(parse_ms, 1)}ms, analyze: ${std.text.fmt_f64_fixed_ties_even(analyze_ms, 1)}ms)")
+}
+
+priv fn write_html_report(path: str, capture: gprof.model.ParsedCapture, analysis: gprof.analysis.ComprehensiveAnalysis) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let content = gprof.html.generate_html_report(capture, analysis)
+    try {
+        std.sys.write_text(path, content)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Error writing HTML report to $path")
+            return 1
+        }
+    }
+    out("✨ Interactive HTML dashboard generated at: $path\n")?
+    0
+}
+
+priv fn section_text_output(cli: Cli, capture: gprof.model.ParsedCapture, analysis: gprof.analysis.ComprehensiveAnalysis) -> Option<str> {
+    let sub = cli.sub.clone()
+    if cli.textures || sub == "textures" {
+        return .Some(gprof.print.textures_section(capture, analysis, cli.top))
+    }
+    if cli.glow || sub == "glow" {
+        return .Some(gprof.print.glow_section(analysis))
+    }
+    if cli.draws || sub == "draws" {
+        return .Some(gprof.print.draws_section(analysis, cli.top))
+    }
+    if cli.passes || sub == "passes" {
+        return .Some(gprof.print.passes_section(analysis))
+    }
+    if cli.shaders || sub == "shaders" {
+        return .Some(gprof.print.shaders_section(analysis))
+    }
+    if cli.particles || sub == "particles" {
+        return .Some(gprof.print.particles_section(analysis))
+    }
+    if cli.uploads || sub == "uploads" {
+        return .Some(gprof.print.uploads_section(analysis))
+    }
+    if cli.instancing || sub == "instancing" {
+        return .Some(gprof.print.instancing_section(analysis))
+    }
+    if cli.states || sub == "states" {
+        return .Some(gprof.report.tables.format_states_table(analysis.states))
+    }
+    if cli.buffers || sub == "buffers" {
+        return .Some(gprof.report.tables.format_buffers_table(analysis.buffers))
+    }
+    .None
+}
+
+priv fn section_table_output(cli: Cli, analysis: gprof.analysis.ComprehensiveAnalysis) -> Option<str> {
+    let sub = cli.sub.clone()
+    if cli.lint || sub == "lint" {
+        return .Some(gprof.analysis.lint.format_lint_report(analysis.lint))
+    }
+    if cli.sorting || sub == "sorting" {
+        return .Some(gprof.report.tables.format_sorting_table(analysis.sorting))
+    }
+    if cli.compression || sub == "compression" {
+        return .Some(gprof.report.tables.format_compression_table(analysis.compression))
+    }
+    if cli.fbos || sub == "fbos" {
+        return .Some(gprof.report.tables.format_fbo_table(analysis.fbos))
+    }
+    if cli.uniforms || sub == "uniforms" {
+        return .Some(gprof.report.tables.format_uniforms_table(analysis.uniforms))
+    }
+    if cli.overdraw || sub == "overdraw" {
+        return .Some(gprof.report.tables.format_overdraw_table(analysis.overdraw))
+    }
+    if cli.tree || sub == "tree" || sub == "scene" {
+        return .Some(gprof.report.tables.format_scene_tree_table(analysis.tree, cli.top))
+    }
+    .None
+}
+
+priv fn run_export(cli: Cli, capture: gprof.model.ParsedCapture, analysis: gprof.analysis.ComprehensiveAnalysis) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let report_md = gprof.report.format_full_report(capture, analysis)
+    if cli.export == "-" || cli.export == "" {
+        if cli.sub == "export" && cli.sub_output != "" {
+            write_export_file(cli.sub_output.clone(), report_md)?
+        } else {
+            out(report_md)?
+        }
+    } else {
+        write_export_file(cli.export.clone(), report_md)?
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.compress.gzip.Error, std.json.Bad, gprof.parser.ParseError } {
+    let cli = parse_args(std.os.args())
+    if cli.done {
+        return emit_done(cli)?
+    }
+
+    if cli.sub == "compare" {
+        return run_compare(cli.sub_capture, cli.sub_capture2, cli)?
+    }
+    if cli.capture != "" && cli.compare != "" {
+        return run_compare(cli.capture, cli.compare, cli)?
+    }
+
+    let path = if cli.sub != "" { cli.sub_capture } else { cli.capture }
+    if path == "" {
+        err_out(gprof.cli.err_no_capture())?
+        return 1
+    }
+    if !std.sys.Fs.exists(path)? {
+        err_out(gprof.cli.err_file_not_found(path))?
+        return 1
+    }
+
+    let t0 = std.perf.now_ns()
+    let capture = gprof.parser.parse_file(path)?
+    let t1 = std.perf.now_ns()
+
+    apply_filters(mut capture, cli)
+
+    let t2 = std.perf.now_ns()
+    let analysis = gprof.analysis.analyze(capture, cli.top)
+    let t3 = std.perf.now_ns()
+
+    if cli.json {
+        let report = JsonReport {
+            parse_time_ms: (t1 - t0).to_f64() / 1000000.0,
+            analyze_time_ms: (t3 - t2).to_f64() / 1000000.0,
+            summary: capture.summary.clone(),
+            analysis: analysis,
+        }
+        out(std.json.encode_pretty(report))?
+        out("\n")?
+        return 0
+    }
+
+    if cli.html != "" {
+        return write_html_report(cli.html.clone(), capture, analysis)?
+    }
+
+    if section_text_output(cli, capture, analysis) is .Some(text) {
+        out(text)?
+        return 0
+    }
+    if section_table_output(cli, analysis) is .Some(text) {
+        out(text)?
+        return 0
+    }
+
+    if cli.sub == "html" {
+        let out_path = if cli.sub_output != "" { cli.sub_output } else { "report.html" }
+        return write_html_report(out_path, capture, analysis)?
+    }
+
+    if cli.has_export || cli.sub == "export" {
+        run_export(cli, capture, analysis)?
+        return 0
+    }
+
+    let report_md = gprof.report.format_full_report(capture, analysis)
+    out(report_md)?
+    print_timing(t0, t1, t2, t3)
+    0
+}
+
+test "json: JsonReport key order" {
+    let r = JsonReport {
+        parse_time_ms: 1.0,
+        analyze_time_ms: 2.0,
+        summary: gprof.model.FrameCaptureSummary.new(),
+        analysis: gprof.analysis.analyze(gprof.model.ParsedCapture.new(), 20),
+    }
+    let s = std.json.encode(r)
+    assert s.starts_with("{\"parse_time_ms\":1.0,\"analyze_time_ms\":2.0,\"summary\":{\"total_commands\":0,")
+    assert s.contains("\"analysis\":{\"textures\":{\"total_count\":0,")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run() catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("Error reading $path")
+                1
+            }
+            std.json.Bad { at, .. } => {
+                std.sys.Stdio.eprintln("Error parsing SpectorJS capture at byte $at")
+                1
+            }
+            gprof.parser.ParseError.Truncated => {
+                std.sys.Stdio.eprintln("Error parsing SpectorJS capture: truncated input")
+                1
+            }
+            gprof.parser.ParseError.Malformed => {
+                std.sys.Stdio.eprintln("Error parsing SpectorJS capture: malformed input")
+                1
+            }
+            std.compress.gzip.Error.BadMagic => {
+                std.sys.Stdio.eprintln("Error decompressing capture: invalid gzip stream")
+                1
+            }
+            std.compress.gzip.Error.Corrupt => {
+                std.sys.Stdio.eprintln("Error decompressing capture: invalid gzip stream")
+                1
+            }
+            std.compress.gzip.Error.Truncated => {
+                std.sys.Stdio.eprintln("Error decompressing capture: invalid gzip stream")
+                1
+            }
+            std.compress.gzip.Error.ChecksumMismatch => {
+                std.sys.Stdio.eprintln("Error decompressing capture: invalid gzip stream")
+                1
+            }
+            std.compress.gzip.Error.OutputTooLarge => {
+                std.sys.Stdio.eprintln("Error decompressing capture: invalid gzip stream")
+                1
+            }
+        }
+    }
+}

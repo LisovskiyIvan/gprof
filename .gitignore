@@ -3,5 +3,11 @@ debug/
 *.pdb
 **/*.rs.bk
 .DS_Store
-fixtures/*.json
+fixtures/
 *.html
+!baseline/report.html
+.blood
+.work/
+.spike/
+gprof-blood
+__pycache__/

@@ -1,0 +1,845 @@
+# Screen-Space Coverage & Estimated Fillrate Analysis
+
+- Target Canvas Resolution: **1920x1080** (2,073,600 pixels)
+- Estimated Screen Coverage Multiplier: **1504.6x** (Coverage Level: **Elevated Screen Coverage (High)**)
+- Coverage Breakdown: **767.0x** post-process quads, **737.6x** scene geometry & blending
+- Estimated Shaded Pixel Equivalents: **3,119,938,528** pixels/frame
+- Full-Screen Post-Process Quads: **415**
+- Blended Transparent Draws: **1595** (30,785,228 triangles)
+- ℹ️ Opaque Draws After Blend: **4245** (verify whether HUD/overlay or unorganized geometry)
+> [!NOTE]
+> Heuristic estimate based on pass types, full-screen post-processing quads, and draw call counts. Does not model hardware Early-Z depth rejection, shader discard, occlusion culling, or exact mesh screen-space bounds. Without GPU fragment execution counters/timestamps, this represents screen coverage pressure rather than measured pixel fill bottleneck.
+
+## Pass-by-Pass Fillrate & Coverage Pressure
+
+| Pass # | FBO Name | Viewport | Draws | Quads | Blended Tris | Shaded Pixels Est. | Multiplier | Risk |
+|---|---|---|---|---|---|---|---|---|
+| #0 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #1 | `GlowFBO` | 1920x1080 | 6 | 0 | 130,000 | 1,866,239 | **0.9x** | Low |
+| #2 | `BlurFBO_A` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #3 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #4 | `ParticleFBO` | 1920x1080 | 4 | 0 | 155,072 | 2,799,360 | **1.4x** | Moderate |
+| #5 | `Default Backbuffer` | 1920x1080 | 17 | 0 | 10,000 | 2,799,359 | **1.3x** | Moderate |
+| #6 | `Default Backbuffer` | 1920x1080 | 2 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #7 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #8 | `GlowFBO` | 1920x1080 | 6 | 0 | 105,000 | 1,866,239 | **0.9x** | Low |
+| #9 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #10 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #11 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #12 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #13 | `Default Backbuffer` | 1920x1080 | 60 | 0 | 87,200 | 8,190,720 | **4.0x** | High Coverage |
+| #14 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #15 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #16 | `GlowFBO` | 1920x1080 | 5 | 0 | 120,000 | 1,555,200 | **0.8x** | Low |
+| #17 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #18 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #19 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #20 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #21 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 101,000 | 8,398,080 | **4.0x** | High Coverage |
+| #22 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #23 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #24 | `GlowFBO` | 1920x1080 | 6 | 0 | 140,000 | 1,866,239 | **0.9x** | Low |
+| #25 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #26 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #27 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #28 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #29 | `Default Backbuffer` | 1920x1080 | 61 | 0 | 174,600 | 8,709,120 | **4.2x** | High Coverage |
+| #30 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #31 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #32 | `GlowFBO` | 1920x1080 | 4 | 0 | 100,000 | 1,244,160 | **0.6x** | Low |
+| #33 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #34 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #35 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #36 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #37 | `Default Backbuffer` | 1920x1080 | 64 | 0 | 132,600 | 8,398,080 | **4.0x** | High Coverage |
+| #38 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #39 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #40 | `GlowFBO` | 1920x1080 | 8 | 0 | 210,000 | 2,488,320 | **1.2x** | Moderate |
+| #41 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #42 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #43 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #44 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #45 | `Default Backbuffer` | 1920x1080 | 66 | 0 | 81,000 | 7,776,000 | **3.8x** | High Coverage |
+| #46 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #47 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #48 | `GlowFBO` | 1920x1080 | 6 | 0 | 90,000 | 1,866,239 | **0.9x** | Low |
+| #49 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #50 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #51 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #52 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #53 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 155,000 | 6,220,800 | **3.0x** | High Coverage |
+| #54 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #55 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #56 | `GlowFBO` | 1920x1080 | 7 | 0 | 140,000 | 2,177,280 | **1.1x** | Moderate |
+| #57 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #58 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #59 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #60 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #61 | `Default Backbuffer` | 1920x1080 | 54 | 0 | 117,600 | 9,020,160 | **4.3x** | High Coverage |
+| #62 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #63 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #64 | `GlowFBO` | 1920x1080 | 6 | 0 | 115,000 | 1,866,239 | **0.9x** | Low |
+| #65 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #66 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #67 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #68 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #69 | `Default Backbuffer` | 1920x1080 | 55 | 0 | 154,000 | 7,983,360 | **3.9x** | High Coverage |
+| #70 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #71 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #72 | `GlowFBO` | 1920x1080 | 4 | 0 | 85,000 | 1,244,160 | **0.6x** | Low |
+| #73 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #74 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #75 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #76 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #77 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 126,000 | 6,428,160 | **3.1x** | High Coverage |
+| #78 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #79 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #80 | `GlowFBO` | 1920x1080 | 4 | 0 | 65,000 | 1,244,160 | **0.6x** | Low |
+| #81 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #82 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #83 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #84 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #85 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 158,000 | 9,020,160 | **4.3x** | High Coverage |
+| #86 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #87 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #88 | `GlowFBO` | 1920x1080 | 6 | 0 | 125,000 | 1,866,239 | **0.9x** | Low |
+| #89 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #90 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #91 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #92 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #93 | `Default Backbuffer` | 1920x1080 | 57 | 0 | 85,000 | 7,776,000 | **3.8x** | High Coverage |
+| #94 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #95 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #96 | `GlowFBO` | 1920x1080 | 6 | 0 | 150,000 | 1,866,239 | **0.9x** | Low |
+| #97 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #98 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #99 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #100 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #101 | `Default Backbuffer` | 1920x1080 | 47 | 0 | 105,000 | 7,464,960 | **3.6x** | High Coverage |
+| #102 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #103 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #104 | `GlowFBO` | 1920x1080 | 7 | 0 | 115,000 | 2,177,280 | **1.1x** | Moderate |
+| #105 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #106 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #107 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #108 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #109 | `Default Backbuffer` | 1920x1080 | 53 | 0 | 143,000 | 8,087,040 | **3.9x** | High Coverage |
+| #110 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #111 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #112 | `GlowFBO` | 1920x1080 | 6 | 0 | 180,000 | 1,866,239 | **0.9x** | Low |
+| #113 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #114 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #115 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #116 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #117 | `Default Backbuffer` | 1920x1080 | 53 | 0 | 73,000 | 7,464,960 | **3.6x** | High Coverage |
+| #118 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #119 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #120 | `GlowFBO` | 1920x1080 | 5 | 0 | 100,000 | 1,555,200 | **0.8x** | Low |
+| #121 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #122 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #123 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #124 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #125 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 86,000 | 8,398,080 | **4.0x** | High Coverage |
+| #126 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #127 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #128 | `GlowFBO` | 1920x1080 | 8 | 0 | 180,000 | 2,488,320 | **1.2x** | Moderate |
+| #129 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #130 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #131 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #132 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #133 | `Default Backbuffer` | 1920x1080 | 45 | 0 | 79,000 | 7,464,960 | **3.6x** | High Coverage |
+| #134 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #135 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #136 | `GlowFBO` | 1920x1080 | 5 | 0 | 115,000 | 1,555,200 | **0.8x** | Low |
+| #137 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #138 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #139 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #140 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #141 | `Default Backbuffer` | 1920x1080 | 53 | 0 | 48,000 | 7,464,960 | **3.6x** | High Coverage |
+| #142 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #143 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #144 | `GlowFBO` | 1920x1080 | 4 | 0 | 120,000 | 1,244,160 | **0.6x** | Low |
+| #145 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #146 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #147 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #148 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #149 | `Default Backbuffer` | 1920x1080 | 59 | 0 | 173,600 | 9,331,200 | **4.5x** | High Coverage |
+| #150 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #151 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #152 | `GlowFBO` | 1920x1080 | 7 | 0 | 155,000 | 2,177,280 | **1.1x** | Moderate |
+| #153 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #154 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #155 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #156 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #157 | `Default Backbuffer` | 1920x1080 | 50 | 0 | 165,000 | 8,087,040 | **3.9x** | High Coverage |
+| #158 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #159 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #160 | `GlowFBO` | 1920x1080 | 6 | 0 | 125,000 | 1,866,239 | **0.9x** | Low |
+| #161 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #162 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #163 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #164 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #165 | `Default Backbuffer` | 1920x1080 | 51 | 0 | 228,000 | 9,020,160 | **4.3x** | High Coverage |
+| #166 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #167 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #168 | `GlowFBO` | 1920x1080 | 4 | 0 | 100,000 | 1,244,160 | **0.6x** | Low |
+| #169 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #170 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #171 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #172 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #173 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 110,000 | 7,776,000 | **3.8x** | High Coverage |
+| #174 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #175 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #176 | `GlowFBO` | 1920x1080 | 6 | 0 | 135,000 | 1,866,239 | **0.9x** | Low |
+| #177 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #178 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #179 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #180 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #181 | `Default Backbuffer` | 1920x1080 | 57 | 0 | 180,000 | 9,642,240 | **4.7x** | High Coverage |
+| #182 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #183 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #184 | `GlowFBO` | 1920x1080 | 8 | 0 | 165,000 | 2,488,320 | **1.2x** | Moderate |
+| #185 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #186 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #187 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #188 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #189 | `Default Backbuffer` | 1920x1080 | 59 | 0 | 81,000 | 8,087,040 | **3.9x** | High Coverage |
+| #190 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #191 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #192 | `GlowFBO` | 1920x1080 | 7 | 0 | 175,000 | 2,177,280 | **1.1x** | Moderate |
+| #193 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #194 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #195 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #196 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #197 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 171,000 | 8,709,120 | **4.2x** | High Coverage |
+| #198 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #199 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #200 | `GlowFBO` | 1920x1080 | 6 | 0 | 140,000 | 1,866,239 | **0.9x** | Low |
+| #201 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #202 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #203 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #204 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #205 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 153,000 | 7,153,919 | **3.4x** | High Coverage |
+| #206 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #207 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #208 | `GlowFBO` | 1920x1080 | 7 | 0 | 100,000 | 2,177,280 | **1.1x** | Moderate |
+| #209 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #210 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #211 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #212 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #213 | `Default Backbuffer` | 1920x1080 | 49 | 0 | 138,000 | 8,087,040 | **3.9x** | High Coverage |
+| #214 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #215 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #216 | `GlowFBO` | 1920x1080 | 4 | 0 | 65,000 | 1,244,160 | **0.6x** | Low |
+| #217 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #218 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #219 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #220 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #221 | `Default Backbuffer` | 1920x1080 | 59 | 0 | 185,600 | 8,398,080 | **4.0x** | High Coverage |
+| #222 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #223 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #224 | `GlowFBO` | 1920x1080 | 7 | 0 | 150,000 | 2,177,280 | **1.1x** | Moderate |
+| #225 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #226 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #227 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #228 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #229 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 118,000 | 8,190,720 | **4.0x** | High Coverage |
+| #230 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #231 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #232 | `GlowFBO` | 1920x1080 | 6 | 0 | 130,000 | 1,866,239 | **0.9x** | Low |
+| #233 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #234 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #235 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #236 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #237 | `Default Backbuffer` | 1920x1080 | 45 | 0 | 26,000 | 5,287,680 | **2.5x** | Moderate-High |
+| #238 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #239 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #240 | `GlowFBO` | 1920x1080 | 8 | 0 | 180,000 | 2,488,320 | **1.2x** | Moderate |
+| #241 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #242 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #243 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #244 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #245 | `Default Backbuffer` | 1920x1080 | 49 | 0 | 239,000 | 9,434,880 | **4.6x** | High Coverage |
+| #246 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #247 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #248 | `GlowFBO` | 1920x1080 | 6 | 0 | 130,000 | 1,866,239 | **0.9x** | Low |
+| #249 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #250 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #251 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #252 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #253 | `Default Backbuffer` | 1920x1080 | 45 | 0 | 151,000 | 7,983,359 | **3.8x** | High Coverage |
+| #254 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #255 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #256 | `GlowFBO` | 1920x1080 | 4 | 0 | 80,000 | 1,244,160 | **0.6x** | Low |
+| #257 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #258 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #259 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #260 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #261 | `Default Backbuffer` | 1920x1080 | 52 | 0 | 238,000 | 9,331,200 | **4.5x** | High Coverage |
+| #262 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #263 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #264 | `GlowFBO` | 1920x1080 | 8 | 0 | 205,000 | 2,488,320 | **1.2x** | Moderate |
+| #265 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #266 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #267 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #268 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #269 | `Default Backbuffer` | 1920x1080 | 44 | 0 | 63,000 | 5,495,040 | **2.6x** | Moderate-High |
+| #270 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #271 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #272 | `GlowFBO` | 1920x1080 | 7 | 0 | 195,000 | 2,177,280 | **1.1x** | Moderate |
+| #273 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #274 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #275 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #276 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #277 | `Default Backbuffer` | 1920x1080 | 47 | 0 | 26,000 | 5,495,040 | **2.7x** | Moderate-High |
+| #278 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #279 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #280 | `GlowFBO` | 1920x1080 | 5 | 0 | 115,000 | 1,555,200 | **0.8x** | Low |
+| #281 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #282 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #283 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #284 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #285 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 138,000 | 9,020,160 | **4.3x** | High Coverage |
+| #286 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #287 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #288 | `GlowFBO` | 1920x1080 | 7 | 0 | 145,000 | 2,177,280 | **1.1x** | Moderate |
+| #289 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #290 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #291 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #292 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #293 | `Default Backbuffer` | 1920x1080 | 57 | 0 | 121,000 | 8,087,040 | **3.9x** | High Coverage |
+| #294 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #295 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #296 | `GlowFBO` | 1920x1080 | 8 | 0 | 115,000 | 2,488,320 | **1.2x** | Moderate |
+| #297 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #298 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #299 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #300 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #301 | `Default Backbuffer` | 1920x1080 | 68 | 0 | 185,000 | 9,642,240 | **4.7x** | High Coverage |
+| #302 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #303 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #304 | `GlowFBO` | 1920x1080 | 7 | 0 | 190,000 | 2,177,280 | **1.1x** | Moderate |
+| #305 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #306 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #307 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #308 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #309 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 175,000 | 8,398,080 | **4.0x** | High Coverage |
+| #310 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #311 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #312 | `GlowFBO` | 1920x1080 | 6 | 0 | 80,000 | 1,866,239 | **0.9x** | Low |
+| #313 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #314 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #315 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #316 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #317 | `Default Backbuffer` | 1920x1080 | 54 | 0 | 181,000 | 8,709,120 | **4.2x** | High Coverage |
+| #318 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #319 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #320 | `GlowFBO` | 1920x1080 | 8 | 0 | 105,000 | 2,488,320 | **1.2x** | Moderate |
+| #321 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #322 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #323 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #324 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #325 | `Default Backbuffer` | 1920x1080 | 49 | 0 | 171,000 | 8,087,040 | **3.9x** | High Coverage |
+| #326 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #327 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #328 | `GlowFBO` | 1920x1080 | 4 | 0 | 70,000 | 1,244,160 | **0.6x** | Low |
+| #329 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #330 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #331 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #332 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #333 | `Default Backbuffer` | 1920x1080 | 54 | 0 | 130,000 | 7,776,000 | **3.8x** | High Coverage |
+| #334 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #335 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #336 | `GlowFBO` | 1920x1080 | 5 | 0 | 105,000 | 1,555,200 | **0.8x** | Low |
+| #337 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #338 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #339 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #340 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #341 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 121,000 | 7,879,680 | **3.8x** | High Coverage |
+| #342 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #343 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #344 | `GlowFBO` | 1920x1080 | 5 | 0 | 95,000 | 1,555,200 | **0.8x** | Low |
+| #345 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #346 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #347 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #348 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #349 | `Default Backbuffer` | 1920x1080 | 50 | 0 | 79,000 | 7,776,000 | **3.8x** | High Coverage |
+| #350 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #351 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #352 | `GlowFBO` | 1920x1080 | 4 | 0 | 120,000 | 1,244,160 | **0.6x** | Low |
+| #353 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #354 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #355 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #356 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #357 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 116,000 | 8,087,040 | **3.9x** | High Coverage |
+| #358 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #359 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #360 | `GlowFBO` | 1920x1080 | 4 | 0 | 105,000 | 1,244,160 | **0.6x** | Low |
+| #361 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #362 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #363 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #364 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #365 | `Default Backbuffer` | 1920x1080 | 59 | 0 | 158,000 | 8,398,080 | **4.0x** | High Coverage |
+| #366 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #367 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #368 | `GlowFBO` | 1920x1080 | 5 | 0 | 110,000 | 1,555,200 | **0.8x** | Low |
+| #369 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #370 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #371 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #372 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #373 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 149,000 | 7,361,280 | **3.5x** | High Coverage |
+| #374 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #375 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #376 | `GlowFBO` | 1920x1080 | 4 | 0 | 50,000 | 1,244,160 | **0.6x** | Low |
+| #377 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #378 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #379 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #380 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #381 | `Default Backbuffer` | 1920x1080 | 61 | 0 | 115,000 | 7,464,960 | **3.6x** | High Coverage |
+| #382 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #383 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #384 | `GlowFBO` | 1920x1080 | 8 | 0 | 190,000 | 2,488,320 | **1.2x** | Moderate |
+| #385 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #386 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #387 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #388 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #389 | `Default Backbuffer` | 1920x1080 | 46 | 0 | 109,000 | 7,464,959 | **3.6x** | High Coverage |
+| #390 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #391 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #392 | `GlowFBO` | 1920x1080 | 8 | 0 | 185,000 | 2,488,320 | **1.2x** | Moderate |
+| #393 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #394 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #395 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #396 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #397 | `Default Backbuffer` | 1920x1080 | 67 | 0 | 86,000 | 8,087,040 | **3.9x** | High Coverage |
+| #398 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #399 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #400 | `GlowFBO` | 1920x1080 | 4 | 0 | 85,000 | 1,244,160 | **0.6x** | Low |
+| #401 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #402 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #403 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #404 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #405 | `Default Backbuffer` | 1920x1080 | 55 | 0 | 55,000 | 6,842,880 | **3.3x** | High Coverage |
+| #406 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #407 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #408 | `GlowFBO` | 1920x1080 | 6 | 0 | 90,000 | 1,866,239 | **0.9x** | Low |
+| #409 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #410 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #411 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #412 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #413 | `Default Backbuffer` | 1920x1080 | 55 | 0 | 186,000 | 8,709,120 | **4.2x** | High Coverage |
+| #414 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #415 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #416 | `GlowFBO` | 1920x1080 | 8 | 0 | 130,000 | 2,488,320 | **1.2x** | Moderate |
+| #417 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #418 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #419 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #420 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #421 | `Default Backbuffer` | 1920x1080 | 64 | 0 | 94,600 | 9,331,200 | **4.5x** | High Coverage |
+| #422 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #423 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #424 | `GlowFBO` | 1920x1080 | 8 | 0 | 150,000 | 2,488,320 | **1.2x** | Moderate |
+| #425 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #426 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #427 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #428 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #429 | `Default Backbuffer` | 1920x1080 | 46 | 0 | 70,000 | 7,464,960 | **3.6x** | High Coverage |
+| #430 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #431 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #432 | `GlowFBO` | 1920x1080 | 7 | 0 | 175,000 | 2,177,280 | **1.1x** | Moderate |
+| #433 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #434 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #435 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #436 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #437 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 110,000 | 7,672,320 | **3.7x** | High Coverage |
+| #438 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #439 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #440 | `GlowFBO` | 1920x1080 | 4 | 0 | 70,000 | 1,244,160 | **0.6x** | Low |
+| #441 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #442 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #443 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #444 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #445 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 156,000 | 7,776,000 | **3.8x** | High Coverage |
+| #446 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #447 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #448 | `GlowFBO` | 1920x1080 | 4 | 0 | 105,000 | 1,244,160 | **0.6x** | Low |
+| #449 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #450 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #451 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #452 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #453 | `Default Backbuffer` | 1920x1080 | 67 | 0 | 74,000 | 7,776,000 | **3.8x** | High Coverage |
+| #454 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #455 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #456 | `GlowFBO` | 1920x1080 | 4 | 0 | 120,000 | 1,244,160 | **0.6x** | Low |
+| #457 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #458 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #459 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #460 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #461 | `Default Backbuffer` | 1920x1080 | 55 | 0 | 117,600 | 7,879,680 | **3.8x** | High Coverage |
+| #462 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #463 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #464 | `GlowFBO` | 1920x1080 | 7 | 0 | 180,000 | 2,177,280 | **1.1x** | Moderate |
+| #465 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #466 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #467 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #468 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #469 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 95,000 | 7,361,280 | **3.5x** | High Coverage |
+| #470 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #471 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #472 | `GlowFBO` | 1920x1080 | 6 | 0 | 135,000 | 1,866,239 | **0.9x** | Low |
+| #473 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #474 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #475 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #476 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #477 | `Default Backbuffer` | 1920x1080 | 62 | 0 | 191,000 | 8,709,120 | **4.2x** | High Coverage |
+| #478 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #479 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #480 | `GlowFBO` | 1920x1080 | 5 | 0 | 110,000 | 1,555,200 | **0.8x** | Low |
+| #481 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #482 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #483 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #484 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #485 | `Default Backbuffer` | 1920x1080 | 52 | 0 | 105,600 | 8,190,720 | **4.0x** | High Coverage |
+| #486 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #487 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #488 | `GlowFBO` | 1920x1080 | 6 | 0 | 165,000 | 1,866,239 | **0.9x** | Low |
+| #489 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #490 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #491 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #492 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #493 | `Default Backbuffer` | 1920x1080 | 45 | 0 | 58,000 | 5,598,720 | **2.7x** | Moderate-High |
+| #494 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #495 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #496 | `GlowFBO` | 1920x1080 | 8 | 0 | 220,000 | 2,488,320 | **1.2x** | Moderate |
+| #497 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #498 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #499 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #500 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #501 | `Default Backbuffer` | 1920x1080 | 52 | 0 | 63,000 | 4,665,600 | **2.2x** | Moderate-High |
+| #502 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #503 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #504 | `GlowFBO` | 1920x1080 | 4 | 0 | 105,000 | 1,244,160 | **0.6x** | Low |
+| #505 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #506 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #507 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #508 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #509 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 114,000 | 8,398,080 | **4.0x** | High Coverage |
+| #510 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #511 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #512 | `GlowFBO` | 1920x1080 | 7 | 0 | 165,000 | 2,177,280 | **1.1x** | Moderate |
+| #513 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #514 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #515 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #516 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #517 | `Default Backbuffer` | 1920x1080 | 59 | 0 | 242,000 | 10,575,360 | **5.1x** | High Coverage |
+| #518 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #519 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #520 | `GlowFBO` | 1920x1080 | 7 | 0 | 125,000 | 2,177,280 | **1.1x** | Moderate |
+| #521 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #522 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #523 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #524 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #525 | `Default Backbuffer` | 1920x1080 | 48 | 0 | 110,000 | 8,190,720 | **4.0x** | High Coverage |
+| #526 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #527 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #528 | `GlowFBO` | 1920x1080 | 4 | 0 | 70,000 | 1,244,160 | **0.6x** | Low |
+| #529 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #530 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #531 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #532 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #533 | `Default Backbuffer` | 1920x1080 | 53 | 0 | 60,000 | 7,464,960 | **3.6x** | High Coverage |
+| #534 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #535 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #536 | `GlowFBO` | 1920x1080 | 4 | 0 | 65,000 | 1,244,160 | **0.6x** | Low |
+| #537 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #538 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #539 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #540 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #541 | `Default Backbuffer` | 1920x1080 | 62 | 0 | 185,000 | 8,398,080 | **4.0x** | High Coverage |
+| #542 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #543 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #544 | `GlowFBO` | 1920x1080 | 7 | 0 | 130,000 | 2,177,280 | **1.1x** | Moderate |
+| #545 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #546 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #547 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #548 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #549 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 116,000 | 8,398,080 | **4.0x** | High Coverage |
+| #550 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #551 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #552 | `GlowFBO` | 1920x1080 | 5 | 0 | 105,000 | 1,555,200 | **0.8x** | Low |
+| #553 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #554 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #555 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #556 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #557 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 158,000 | 8,398,080 | **4.0x** | High Coverage |
+| #558 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #559 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #560 | `GlowFBO` | 1920x1080 | 5 | 0 | 90,000 | 1,555,200 | **0.8x** | Low |
+| #561 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #562 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #563 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #564 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #565 | `Default Backbuffer` | 1920x1080 | 68 | 0 | 237,000 | 9,642,240 | **4.7x** | High Coverage |
+| #566 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #567 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #568 | `GlowFBO` | 1920x1080 | 8 | 0 | 165,000 | 2,488,320 | **1.2x** | Moderate |
+| #569 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #570 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #571 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #572 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #573 | `Default Backbuffer` | 1920x1080 | 57 | 0 | 30,000 | 5,702,400 | **2.8x** | Moderate-High |
+| #574 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #575 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #576 | `GlowFBO` | 1920x1080 | 7 | 0 | 110,000 | 2,177,280 | **1.1x** | Moderate |
+| #577 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #578 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #579 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #580 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #581 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 146,000 | 8,709,120 | **4.2x** | High Coverage |
+| #582 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #583 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #584 | `GlowFBO` | 1920x1080 | 8 | 0 | 160,000 | 2,488,320 | **1.2x** | Moderate |
+| #585 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #586 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #587 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #588 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #589 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 107,600 | 7,776,000 | **3.8x** | High Coverage |
+| #590 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #591 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #592 | `GlowFBO` | 1920x1080 | 5 | 0 | 95,000 | 1,555,200 | **0.8x** | Low |
+| #593 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #594 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #595 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #596 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #597 | `Default Backbuffer` | 1920x1080 | 44 | 0 | 176,000 | 8,294,400 | **4.0x** | High Coverage |
+| #598 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #599 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #600 | `GlowFBO` | 1920x1080 | 6 | 0 | 115,000 | 1,866,239 | **0.9x** | Low |
+| #601 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #602 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #603 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #604 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #605 | `Default Backbuffer` | 1920x1080 | 54 | 0 | 96,000 | 7,776,000 | **3.8x** | High Coverage |
+| #606 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #607 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #608 | `GlowFBO` | 1920x1080 | 7 | 0 | 160,000 | 2,177,280 | **1.1x** | Moderate |
+| #609 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #610 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #611 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #612 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #613 | `Default Backbuffer` | 1920x1080 | 55 | 0 | 181,600 | 8,812,800 | **4.2x** | High Coverage |
+| #614 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #615 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #616 | `GlowFBO` | 1920x1080 | 7 | 0 | 140,000 | 2,177,280 | **1.1x** | Moderate |
+| #617 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #618 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #619 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #620 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #621 | `Default Backbuffer` | 1920x1080 | 50 | 0 | 115,000 | 8,087,040 | **3.9x** | High Coverage |
+| #622 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #623 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #624 | `GlowFBO` | 1920x1080 | 4 | 0 | 100,000 | 1,244,160 | **0.6x** | Low |
+| #625 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #626 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #627 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #628 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #629 | `Default Backbuffer` | 1920x1080 | 68 | 0 | 155,000 | 8,087,040 | **3.9x** | High Coverage |
+| #630 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #631 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #632 | `GlowFBO` | 1920x1080 | 7 | 0 | 140,000 | 2,177,280 | **1.1x** | Moderate |
+| #633 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #634 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #635 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #636 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #637 | `Default Backbuffer` | 1920x1080 | 57 | 0 | 160,600 | 9,020,160 | **4.3x** | High Coverage |
+| #638 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #639 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #640 | `GlowFBO` | 1920x1080 | 4 | 0 | 65,000 | 1,244,160 | **0.6x** | Low |
+| #641 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #642 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #643 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #644 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #645 | `Default Backbuffer` | 1920x1080 | 50 | 0 | 60,000 | 4,147,200 | **2.0x** | Moderate-High |
+| #646 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #647 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #648 | `GlowFBO` | 1920x1080 | 6 | 0 | 100,000 | 1,866,239 | **0.9x** | Low |
+| #649 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #650 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #651 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #652 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #653 | `Default Backbuffer` | 1920x1080 | 68 | 0 | 93,000 | 7,464,960 | **3.6x** | High Coverage |
+| #654 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #655 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #656 | `GlowFBO` | 1920x1080 | 8 | 0 | 150,000 | 2,488,320 | **1.2x** | Moderate |
+| #657 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #658 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #659 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #660 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #661 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 137,000 | 9,331,200 | **4.5x** | High Coverage |
+| #662 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #663 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #664 | `GlowFBO` | 1920x1080 | 8 | 0 | 135,000 | 2,488,320 | **1.2x** | Moderate |
+| #665 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #666 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #667 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #668 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #669 | `Default Backbuffer` | 1920x1080 | 68 | 0 | 171,000 | 9,020,160 | **4.3x** | High Coverage |
+| #670 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #671 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #672 | `GlowFBO` | 1920x1080 | 5 | 0 | 150,000 | 1,555,200 | **0.8x** | Low |
+| #673 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #674 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #675 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #676 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #677 | `Default Backbuffer` | 1920x1080 | 47 | 0 | 116,000 | 8,398,080 | **4.0x** | High Coverage |
+| #678 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #679 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #680 | `GlowFBO` | 1920x1080 | 5 | 0 | 135,000 | 1,555,200 | **0.8x** | Low |
+| #681 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #682 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #683 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #684 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #685 | `Default Backbuffer` | 1920x1080 | 46 | 0 | 125,000 | 6,739,200 | **3.2x** | High Coverage |
+| #686 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #687 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #688 | `GlowFBO` | 1920x1080 | 6 | 0 | 145,000 | 1,866,239 | **0.9x** | Low |
+| #689 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #690 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #691 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #692 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #693 | `Default Backbuffer` | 1920x1080 | 61 | 0 | 88,600 | 8,398,080 | **4.0x** | High Coverage |
+| #694 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #695 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #696 | `GlowFBO` | 1920x1080 | 6 | 0 | 120,000 | 1,866,239 | **0.9x** | Low |
+| #697 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #698 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #699 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #700 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #701 | `Default Backbuffer` | 1920x1080 | 56 | 0 | 88,000 | 7,776,000 | **3.8x** | High Coverage |
+| #702 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #703 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #704 | `GlowFBO` | 1920x1080 | 6 | 0 | 90,000 | 1,866,239 | **0.9x** | Low |
+| #705 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #706 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #707 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #708 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #709 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 140,200 | 9,331,200 | **4.5x** | High Coverage |
+| #710 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #711 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #712 | `GlowFBO` | 1920x1080 | 7 | 0 | 190,000 | 2,177,280 | **1.1x** | Moderate |
+| #713 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #714 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #715 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #716 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #717 | `Default Backbuffer` | 1920x1080 | 57 | 0 | 119,000 | 8,398,080 | **4.0x** | High Coverage |
+| #718 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #719 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #720 | `GlowFBO` | 1920x1080 | 8 | 0 | 170,000 | 2,488,320 | **1.2x** | Moderate |
+| #721 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #722 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #723 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #724 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #725 | `Default Backbuffer` | 1920x1080 | 52 | 0 | 173,000 | 8,709,120 | **4.2x** | High Coverage |
+| #726 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #727 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #728 | `GlowFBO` | 1920x1080 | 8 | 0 | 165,000 | 2,488,320 | **1.2x** | Moderate |
+| #729 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #730 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #731 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #732 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #733 | `Default Backbuffer` | 1920x1080 | 47 | 0 | 68,000 | 6,635,520 | **3.2x** | High Coverage |
+| #734 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #735 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #736 | `GlowFBO` | 1920x1080 | 7 | 0 | 115,000 | 2,177,280 | **1.1x** | Moderate |
+| #737 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #738 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #739 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #740 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #741 | `Default Backbuffer` | 1920x1080 | 47 | 0 | 116,000 | 7,464,959 | **3.6x** | High Coverage |
+| #742 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #743 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #744 | `GlowFBO` | 1920x1080 | 6 | 0 | 90,000 | 1,866,239 | **0.9x** | Low |
+| #745 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #746 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #747 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #748 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #749 | `Default Backbuffer` | 1920x1080 | 61 | 0 | 124,000 | 9,020,160 | **4.3x** | High Coverage |
+| #750 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #751 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #752 | `GlowFBO` | 1920x1080 | 6 | 0 | 120,000 | 1,866,239 | **0.9x** | Low |
+| #753 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #754 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #755 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #756 | `ParticleFBO` | 1920x1080 | 2 | 0 | 49,152 | 2,384,640 | **1.1x** | Moderate |
+| #757 | `Default Backbuffer` | 1920x1080 | 62 | 0 | 48,000 | 7,776,000 | **3.8x** | High Coverage |
+| #758 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #759 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #760 | `GlowFBO` | 1920x1080 | 6 | 0 | 140,000 | 1,866,239 | **0.9x** | Low |
+| #761 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #762 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #763 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #764 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #765 | `Default Backbuffer` | 1920x1080 | 65 | 0 | 209,000 | 9,020,160 | **4.3x** | High Coverage |
+| #766 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #767 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #768 | `GlowFBO` | 1920x1080 | 8 | 0 | 115,000 | 2,488,320 | **1.2x** | Moderate |
+| #769 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #770 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #771 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #772 | `ParticleFBO` | 1920x1080 | 2 | 0 | 16,384 | 2,384,640 | **1.1x** | Moderate |
+| #773 | `Default Backbuffer` | 1920x1080 | 47 | 0 | 153,000 | 7,672,320 | **3.7x** | High Coverage |
+| #774 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #775 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #776 | `GlowFBO` | 1920x1080 | 5 | 0 | 135,000 | 1,555,200 | **0.8x** | Low |
+| #777 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #778 | `BlurFBO_B` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #779 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #780 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #781 | `Default Backbuffer` | 1920x1080 | 66 | 0 | 111,000 | 8,398,080 | **4.0x** | High Coverage |
+| #782 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #783 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #784 | `GlowFBO` | 1920x1080 | 8 | 0 | 185,000 | 2,488,320 | **1.2x** | Moderate |
+| #785 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #786 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #787 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #788 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #789 | `Default Backbuffer` | 1920x1080 | 51 | 0 | 181,000 | 8,709,120 | **4.2x** | High Coverage |
+| #790 | `Default Backbuffer` | 1920x1080 | 4 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #791 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #792 | `GlowFBO` | 1920x1080 | 4 | 0 | 105,000 | 1,244,160 | **0.6x** | Low |
+| #793 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #794 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #795 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #796 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #797 | `Default Backbuffer` | 1920x1080 | 68 | 0 | 183,000 | 9,331,200 | **4.5x** | High Coverage |
+| #798 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #799 | `Default Backbuffer` | 1920x1080 | 1 | 1 | 2 | 2,384,640 | **1.1x** | Moderate |
+| #800 | `GlowFBO` | 1920x1080 | 5 | 0 | 80,000 | 1,555,200 | **0.8x** | Low |
+| #801 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #802 | `BlurFBO_B` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #803 | `VATFBO` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #804 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #805 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 165,000 | 8,709,120 | **4.2x** | High Coverage |
+| #806 | `Default Backbuffer` | 1920x1080 | 5 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #807 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #808 | `GlowFBO` | 1920x1080 | 6 | 0 | 145,000 | 1,866,239 | **0.9x** | Low |
+| #809 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #810 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #811 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #812 | `ParticleFBO` | 1920x1080 | 2 | 0 | 32,768 | 2,384,640 | **1.1x** | Moderate |
+| #813 | `Default Backbuffer` | 1920x1080 | 52 | 0 | 78,000 | 7,464,960 | **3.6x** | High Coverage |
+| #814 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #815 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #816 | `GlowFBO` | 1920x1080 | 7 | 0 | 120,000 | 2,177,280 | **1.1x** | Moderate |
+| #817 | `BlurFBO_A` | 1920x1080 | 2 | 2 | 0 | 4,147,200 | **2.0x** | Moderate-High |
+| #818 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #819 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #820 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |
+| #821 | `Default Backbuffer` | 1920x1080 | 63 | 0 | 180,000 | 8,087,040 | **3.9x** | High Coverage |
+| #822 | `Default Backbuffer` | 1920x1080 | 3 | 0 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #823 | `Default Backbuffer` | 1920x1080 | 2 | 2 | 4 | 4,769,280 | **2.3x** | Moderate-High |
+| #824 | `GlowFBO` | 1920x1080 | 6 | 0 | 130,000 | 1,866,239 | **0.9x** | Low |
+| #825 | `BlurFBO_A` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #826 | `BlurFBO_B` | 1920x1080 | 3 | 3 | 0 | 6,220,800 | **3.0x** | High Coverage |
+| #827 | `VATFBO` | 1920x1080 | 1 | 1 | 0 | 2,073,600 | **1.0x** | Moderate |
+| #828 | `ParticleFBO` | 1920x1080 | 2 | 0 | 65,536 | 2,384,640 | **1.1x** | Moderate |

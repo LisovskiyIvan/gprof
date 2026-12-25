@@ -1,0 +1,215 @@
+namespace gprof.analysis.draws
+
+// Port of `crates/gprof-core/src/analysis/draws.rs`.
+// Field and function names are kept 1:1 with the Rust module.
+
+pub struct HeavyDrawCall {
+    pub index: u64 = 0
+    pub command_id: u64 = 0
+    pub triangles: u64 = 0
+    pub points: u64 = 0
+    pub fbo_name: str = ""
+    pub shader_name: str = ""
+    pub world_position: Option<[f32; 3]> = .None
+    pub vertex_buffer_bytes: u64 = 0
+    pub text: str = ""
+}
+
+pub fn HeavyDrawCall.new() -> HeavyDrawCall { HeavyDrawCall {} }
+
+impl std.Json for HeavyDrawCall {
+    fn to_json(x: HeavyDrawCall, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"index\":")
+        std.Json.to_json(x.index, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"command_id\":")
+        std.Json.to_json(x.command_id, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"triangles\":")
+        std.Json.to_json(x.triangles, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"points\":")
+        std.Json.to_json(x.points, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"fbo_name\":")
+        std.Json.to_json(x.fbo_name, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"shader_name\":")
+        std.Json.to_json(x.shader_name, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"world_position\":")
+        gprof.model.put_opt_vec3(x.world_position, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"vertex_buffer_bytes\":")
+        std.Json.to_json(x.vertex_buffer_bytes, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"text\":")
+        std.Json.to_json(x.text, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(_bytes: [u8], mut at: u64) -> HeavyDrawCall fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "HeavyDrawCall", found: .Open }
+    }
+    fn from_json_at(_bytes: [u8], mut at: u64, _depth: u64) -> HeavyDrawCall fails { std.json.Bad } {
+        fail std.json.Bad { at: at, expected: "HeavyDrawCall", found: .Open }
+    }
+    fn absent() -> HeavyDrawCall fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "HeavyDrawCall", found: .Open }
+    }
+}
+
+@derive(std.Json)
+pub struct DrawsAnalysisResult {
+    pub total_draws: u64 = 0
+    pub total_triangles: u64 = 0
+    pub total_points: u64 = 0
+    pub heaviest_draws: Vec<HeavyDrawCall> = []
+}
+
+pub fn DrawsAnalysisResult.new() -> DrawsAnalysisResult { DrawsAnalysisResult {} }
+
+priv struct DrawRank {
+    pub pos: u64
+    pub triangles: u64
+}
+
+pub fn analyze_draws(draws: [gprof.model.DrawCallItem], top_n: u64) -> DrawsAnalysisResult {
+    let total_draws = draws.len()
+    let total_triangles: u64 = 0
+    let total_points: u64 = 0
+
+    let ranks: Vec<DrawRank> = []
+    for i in 0..draws.len() {
+        total_triangles += draws[i].triangles
+        total_points += draws[i].points
+        ranks.push(DrawRank { pos: i, triangles: draws[i].triangles })
+    }
+
+    // Rust uses a stable sort on reverse triangles; tie-break by original
+    // position keeps that order deterministic.
+    ranks.sort_by { a, b => b.triangles.cmp(a.triangles).then(a.pos.cmp(b.pos)) }
+
+    let heaviest: Vec<HeavyDrawCall> = []
+    let take_n = std.num.min(top_n, ranks.len())
+    for i in 0..take_n {
+        let pos = ranks[i].pos
+        let d_triangles = draws[pos].triangles
+        let d_points = draws[pos].points
+        let d_index = draws[pos].index
+        let d_command_id = draws[pos].command_id
+        let d_fbo_name = draws[pos].fbo_name.clone()
+        let d_shader_name = draws[pos].shader_name.clone()
+        let d_world_position = draws[pos].world_position
+        let d_vertex_buffer_bytes = draws[pos].vertex_buffer_bytes
+        let d_text = draws[pos].text.clone()
+        heaviest.push(HeavyDrawCall {
+            index: d_index,
+            command_id: d_command_id,
+            triangles: d_triangles,
+            points: d_points,
+            fbo_name: d_fbo_name,
+            shader_name: d_shader_name,
+            world_position: d_world_position,
+            vertex_buffer_bytes: d_vertex_buffer_bytes,
+            text: d_text,
+        })
+    }
+
+    DrawsAnalysisResult {
+        total_draws,
+        total_triangles,
+        total_points,
+        heaviest_draws: heaviest,
+    }
+}
+
+priv fn test_draw(index: u64, command_id: u64, triangles: u64, points: u64) -> gprof.model.DrawCallItem {
+    let d = gprof.model.DrawCallItem.new()
+    d.index = index
+    d.command_id = command_id
+    d.triangles = triangles
+    d.points = points
+    d
+}
+
+test "draws: empty input" {
+    let ds: Vec<gprof.model.DrawCallItem> = []
+    let r = analyze_draws(ds, 5)
+    assert r.total_draws == 0
+    assert r.total_triangles == 0
+    assert r.total_points == 0
+    assert r.heaviest_draws.len() == 0
+}
+
+test "draws: one item" {
+    let d = test_draw(9, 90, 480, 12)
+    d.fbo_name = "Default"
+    d.shader_name = "PBR"
+    d.text = "drawElements(1440)"
+    let ds: Vec<gprof.model.DrawCallItem> = [d]
+    let r = analyze_draws(ds, 0)
+    assert r.total_draws == 1
+    assert r.total_triangles == 480
+    assert r.total_points == 12
+    assert r.heaviest_draws.len() == 0
+
+    let ds2: Vec<gprof.model.DrawCallItem> = []
+    let d2 = test_draw(9, 90, 480, 12)
+    d2.fbo_name = "Default"
+    d2.shader_name = "PBR"
+    d2.text = "drawElements(1440)"
+    ds2.push(d2)
+    let r2 = analyze_draws(ds2, 5)
+    assert r2.heaviest_draws.len() == 1
+    let h = r2.heaviest_draws[0]
+    assert h.index == 9
+    assert h.command_id == 90
+    assert h.triangles == 480
+    assert h.points == 12
+    assert h.fbo_name == "Default"
+    assert h.shader_name == "PBR"
+    assert h.vertex_buffer_bytes == 0
+    assert h.text == "drawElements(1440)"
+    assert h.world_position is .None
+}
+
+test "draws: realistic ordering and top_n" {
+    let ds: Vec<gprof.model.DrawCallItem> = []
+    let a = test_draw(1, 10, 1000, 0)
+    a.shader_name = "A"
+    let b = test_draw(2, 20, 5000, 3)
+    b.shader_name = "B"
+    b.world_position = .Some([4.0, 5.0, 6.0])
+    let c = test_draw(3, 30, 1000, 0)
+    c.shader_name = "C"
+    let d = test_draw(4, 40, 7000, 1)
+    d.shader_name = "D"
+    ds.push(a)
+    ds.push(b)
+    ds.push(c)
+    ds.push(d)
+
+    let r = analyze_draws(ds, 3)
+    assert r.total_draws == 4
+    assert r.total_triangles == 14_000
+    assert r.total_points == 4
+    assert r.heaviest_draws.len() == 3
+    assert r.heaviest_draws[0].shader_name == "D" && r.heaviest_draws[0].triangles == 7000
+    assert r.heaviest_draws[1].shader_name == "B" && r.heaviest_draws[1].triangles == 5000
+    let p: [f32; 3] = match r.heaviest_draws[1].world_position {
+        .Some(v) => v
+        .None => [0.0, 0.0, 0.0]
+    }
+    assert p[2] == 6.0
+    // Stable tie order: original position, so A before C.
+    assert r.heaviest_draws[2].shader_name == "A" && r.heaviest_draws[2].triangles == 1000
+}
+
+test "json: HeavyDrawCall world_position and field order" {
+    let d = HeavyDrawCall {
+        index: 3,
+        command_id: 9,
+        triangles: 100,
+        points: 0,
+        fbo_name: "main",
+        shader_name: "pbr",
+        world_position: .None,
+        vertex_buffer_bytes: 64,
+        text: "drawElements",
+    }
+    assert std.json.encode(d) == "{\"index\":3,\"command_id\":9,\"triangles\":100,\"points\":0,\"fbo_name\":\"main\",\"shader_name\":\"pbr\",\"world_position\":null,\"vertex_buffer_bytes\":64,\"text\":\"drawElements\"}"
+    let d2 = HeavyDrawCall { world_position: .Some([0.0, 2.0, -5.5]) }
+    assert std.json.encode(d2).contains("\"world_position\":[0.0,2.0,-5.5],\"vertex_buffer_bytes\":0")
+}
