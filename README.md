@@ -40,7 +40,7 @@ Like [`chperf`](../chperf) (for Chrome traces) and [`hprof`](../hprof) (for V8 h
 blood build . -o ./gprof-blood
 ```
 
-Requires a Blood toolchain (project developed against v0.0.22). The binary has no external dependencies: gzip is handled by `std.compress.gzip`.
+Requires a Blood toolchain (project developed against v0.0.22, verified on v0.0.23). The binary has no external dependencies: gzip is handled by `std.compress.gzip`.
 
 ## Quick Start
 
